@@ -4,8 +4,9 @@ The bulk claim client for [SOLSAVER](https://solsaver.site). It closes empty Sol
 accounts and withdraws excess rent from token accounts for a wallet whose keypair file is on
 your own computer, in batches of up to 48 accounts per transaction.
 
-It exists for wallets with hundreds or thousands of accounts (bots, market makers, scripts),
-where approving every batch in a browser wallet is impractical. Everyone else can claim on
+It is meant for wallets with hundreds or thousands of eligible accounts (bots, market makers,
+scripts), where approving every batch in a browser wallet is impractical. It handles empty token
+accounts and excess rent only; other recovery types are claimed on the website. Everyone else can claim on
 [solsaver.site](https://solsaver.site) with their wallet as usual.
 
 ## Your key never leaves your computer
@@ -21,7 +22,7 @@ transactions, never the key. Before it signs anything, it checks each transactio
   the gross amount, the network fee and the service share, which must stay within the signed rate.
 - **Simulation.** It simulates the exact message and compares every balance change.
 
-## Why a compromised website still cannot take your SOL
+## What the client protects against
 
 Where the service share goes, and the highest rate, come from a **recipient authorization**
 signed by SOLSAVER's authority key. The authority's public key is in
@@ -31,9 +32,19 @@ signed by SOLSAVER's authority key. The authority's public key is in
 mainnet: 2R9JVSUAtgvVuhmiE1RFN76TAV5Z8g6Sb2UXeBWB3Deq
 ```
 
-The client accepts a claim only if that key signed the recipient and rate, for mainnet, within
-the authorization's validity window. A site or API that tried to name another recipient would
-fail that check, and the client would stop before signing.
+The client accepts a claim only if that key signed the recipient and rate, for mainnet, within the
+authorization's validity window. If the SOLSAVER site or API were compromised and named another
+recipient, a higher rate or a different transaction, the client would stop before signing.
+
+This holds as long as you run an authentic client. Download it from this repository's releases
+and check it as below, or build it yourself, before you point it at a valuable keypair.
+
+The [tests](test/client.test.mjs) run on every release. They feed the client real transactions
+built by SOLSAVER's server and check that it refuses a service share sent to another wallet, a
+second transfer, rent paid to another wallet, accounts outside the batch, other programs, an
+excessive priority fee, a share above the rate, accounts that still hold tokens or belong to
+someone else, a simulation that differs from the verified recovery, an authorization signed by
+another key, expired or for another cluster, and a key other than the built-in one.
 
 ## Get the client and check it
 
@@ -46,6 +57,14 @@ curl -fsSLO https://github.com/SAVER-Solana/solsaver-cli/releases/latest/downloa
 curl -fsSLO https://github.com/SAVER-Solana/solsaver-cli/releases/latest/download/SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 gh attestation verify solsaver-cli.cjs -R SAVER-Solana/solsaver-cli
+```
+
+On Windows (PowerShell):
+
+```powershell
+Invoke-WebRequest https://github.com/SAVER-Solana/solsaver-cli/releases/latest/download/solsaver-cli.cjs -OutFile solsaver-cli.cjs
+Invoke-WebRequest https://github.com/SAVER-Solana/solsaver-cli/releases/latest/download/SHA256SUMS -OutFile SHA256SUMS
+(Get-FileHash solsaver-cli.cjs -Algorithm SHA256).Hash.ToLower()   # compare with SHA256SUMS
 ```
 
 The attestation proves the file was built by this repository's release workflow from a specific
@@ -89,6 +108,10 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 The service share is taken inside each transaction at a volume rate: the normal cleanup rate on
 the first 10 SOL recovered and 5% above, never more than the signed maximum. The client shows the
 rate before you confirm.
+
+## More
+
+[SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ## License
 

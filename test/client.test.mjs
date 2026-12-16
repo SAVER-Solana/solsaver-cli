@@ -1,0 +1,180 @@
+// Security tests for the client. The transactions in vectors.json are real v1 transactions built
+// by SOLSAVER's server compiler: one honest batch and tampered ones the client must refuse.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {decodePlan, verifyAgainstChain, verifySimulation, VerifyError} from '../cli/verify.mjs';
+import {verifyRecipientAuthorization} from '../cli/recipient-authorization.mjs';
+import {claim, finalReport, parseArgs} from '../cli/solsaver.mjs';
+import {BULK_AUTHORITY_KEYS} from '../cli/authority.mjs';
+import {createTestAuthorization} from './authorization-helper.mjs';
+
+const v = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url), 'utf8'));
+const bytes = base64 => Buffer.from(base64, 'base64');
+const expected = {operator: v.operator, serviceWallet: v.serviceWallet, kind: 'token', accounts: v.accounts};
+const rpcAccount = info => ({lamports: info.lamports, owner: info.owner, data: [info.data, 'base64']});
+// An RPC stand-in serving the batch accounts in a chosen state.
+const chain = (state = () => v.holdings.empty) => async (method, params) => {
+  if (method === 'getMultipleAccounts')
+    return {
+      context: {slot: 1},
+      value: params[0].map(key =>
+        key === v.operator || key === v.serviceWallet
+          ? {lamports: 1_000_000_000, owner: '11111111111111111111111111111111', data: ['', 'base64']}
+          : rpcAccount(state(key))
+      )
+    };
+  if (method === 'getMinimumBalanceForRentExemption') return v.rentLamports;
+  throw Error('Unexpected RPC method ' + method);
+};
+
+test('an honest batch decodes to its closures and one bounded service transfer', () => {
+  const plan = decodePlan(bytes(v.good.wire), expected);
+  assert.equal(plan.closes.length, v.accounts.length);
+  assert.equal(plan.serviceLamports, BigInt(v.good.service));
+});
+
+for (const vector of v.refused)
+  test('refuses to sign ' + vector.name, () => {
+    assert.throws(
+      () => decodePlan(bytes(vector.wire), expected),
+      error => error instanceof VerifyError && error.message.includes(vector.error)
+    );
+  });
+
+test('the service share is bounded by what your own RPC says the accounts hold', async () => {
+  const good = decodePlan(bytes(v.good.wire), expected);
+  const checked = await verifyAgainstChain(good, {operator: v.operator, serviceFeeBps: 1000}, chain());
+  assert.equal(checked.grossLamports, BigInt(v.grossLamports));
+  const over = decodePlan(bytes(v.overRate.wire), expected);
+  await assert.rejects(verifyAgainstChain(over, {operator: v.operator, serviceFeeBps: 1000}, chain()), /above 10%/);
+});
+
+test('refuses accounts that still hold tokens or belong to someone else', async () => {
+  const good = decodePlan(bytes(v.good.wire), expected),
+    second = v.accounts[1];
+  await assert.rejects(
+    verifyAgainstChain(
+      good,
+      {operator: v.operator, serviceFeeBps: 1000},
+      chain(key => (key === second ? v.holdings.holdsTokens : v.holdings.empty))
+    ),
+    /still holds tokens/
+  );
+  await assert.rejects(
+    verifyAgainstChain(
+      good,
+      {operator: v.operator, serviceFeeBps: 1000},
+      chain(key => (key === second ? v.holdings.otherAuthority : v.holdings.empty))
+    ),
+    /not owned by your wallet/
+  );
+});
+
+test('refuses a simulation whose balance changes differ from the verified recovery', async () => {
+  const good = decodePlan(bytes(v.good.wire), expected),
+    options = {operator: v.operator, serviceWallet: v.serviceWallet, serviceFeeBps: 1000};
+  const checked = await verifyAgainstChain(good, options, chain());
+  const fee = Number(good.priorityLamports) + 5000;
+  const simulated = service => async (method, params) => {
+    if (method === 'getFeeForMessage') return {value: fee};
+    if (method === 'simulateTransaction') {
+      const net = v.grossLamports - fee - service;
+      return {
+        value: {
+          err: null,
+          accounts: [
+            {lamports: 1_000_000_000 + net},
+            {lamports: 1_000_000_000 + service},
+            ...v.accounts.map(() => null)
+          ]
+        }
+      };
+    }
+    return chain()(method, params);
+  };
+  // Within the rate after network fees, the honest simulation passes.
+  const allowed = Math.floor(((v.grossLamports - fee) * 1000) / 10000);
+  const honest = {...good, serviceLamports: BigInt(allowed)};
+  await verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(allowed));
+  // The simulation paying the service more than the transaction says is refused.
+  await assert.rejects(
+    verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(allowed + 1)),
+    /Simulation does not match/
+  );
+});
+
+test('the recipient authorization must be signed by the authority and be current', async () => {
+  const signed = await createTestAuthorization(v.serviceWallet);
+  try {
+    assert.equal(
+      verifyRecipientAuthorization(signed.envelope, signed.authorityKey, {cluster: 'mainnet'}).serviceWallet,
+      v.serviceWallet
+    );
+    assert.throws(
+      () => verifyRecipientAuthorization(signed.envelope, v.thief, {cluster: 'mainnet'}),
+      /signature is invalid/
+    );
+    assert.throws(
+      () => verifyRecipientAuthorization(signed.envelope, signed.authorityKey, {cluster: 'devnet'}),
+      /different cluster/
+    );
+    assert.throws(
+      () =>
+        verifyRecipientAuthorization(signed.envelope, signed.authorityKey, {
+          cluster: 'mainnet',
+          now: Date.now() + 7200000
+        }),
+      /expired/
+    );
+    const altered = JSON.parse(signed.envelope);
+    altered.payload = Buffer.from(JSON.stringify({serviceWallet: v.thief})).toString('base64');
+    assert.throws(
+      () => verifyRecipientAuthorization(Buffer.from(JSON.stringify(altered)), signed.authorityKey, {cluster: 'mainnet'}),
+      /signature is invalid/
+    );
+  } finally {
+    await signed.close();
+  }
+});
+
+test('the client trusts only its built-in authority key, whatever the site sends', async () => {
+  assert.match(BULK_AUTHORITY_KEYS.mainnet, /^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  const forged = await createTestAuthorization(v.thief);
+  let signed = 0;
+  const signer = {
+    address: v.operator,
+    signTransactions: async () => {
+      signed++;
+      return [];
+    }
+  };
+  const site = async url =>
+    String(url).includes('/api/bulk-authorization')
+      ? Response.json({authorization: forged.envelope.toString('utf8')})
+      : Response.json({result: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'});
+  const options = {job: 'a'.repeat(48), keypair: 'memory', signer, yes: true, rpc: 'https://rpc.test'};
+  try {
+    // A site that sends an authorization signed by another key is refused before anything else.
+    await assert.rejects(claim(options, {fetcher: site, log: () => {}}), /signature is invalid/);
+    // A key passed on the command line may not replace the built-in one.
+    await assert.rejects(
+      claim({...options, 'authority-key': forged.authorityKey}, {fetcher: site, log: () => {}}),
+      /does not match the key published/
+    );
+    assert.equal(signed, 0);
+  } finally {
+    await forged.close();
+  }
+});
+
+test('the final report names closed, kept, skipped, failed and open work and the next step', () => {
+  const base = {done: {closed: 2400, withdrawn: 60, netLamports: 1, serviceLamports: 1}, skipped: 0, states: {}};
+  assert.match(finalReport({...base, complete: true}).join('\n'), /2400 accounts closed, 60 kept open[\s\S]*Everything is claimed/);
+  const failed = finalReport({...base, states: {failed: 1}, failed: {transactions: 1, accounts: 48}}).join('\n');
+  assert.match(failed, /failed three times[\s\S]*new bulk claim/);
+  assert.doesNotMatch(failed, /Run the same command again/);
+  assert.match(finalReport({...base, states: {pending: 1}}).join('\n'), /Run the same command again/);
+  assert.match(finalReport({...base, states: {blocked: 1}}).join('\n'), /contact support/);
+  assert.deepEqual(parseArgs(['claim', '--job', 'x', '--yes']), {command: 'claim', options: {job: 'x', yes: true}});
+});

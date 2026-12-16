@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node dist/solsaver-cli.cjs --help"
+    "test": "node --test test/*.test.mjs && node build.mjs && node dist/solsaver-cli.cjs --help"
   },
   "dependencies": {
     "@solana/kit": "8.3.0",
