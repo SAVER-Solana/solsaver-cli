@@ -90,6 +90,10 @@ The service share is taken inside each transaction at a volume rate: the normal 
 the first 10 SOL recovered and 5% above, never more than the signed maximum. The client shows the
 rate before you confirm.
 
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+
 ## Contact
 
 support@solsaver.site

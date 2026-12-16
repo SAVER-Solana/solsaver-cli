@@ -1,0 +1,5 @@
+SOLSAVER bulk claim client
+Copyright 2026 SAVER-Solana
+
+The released solsaver-cli.cjs bundles third-party packages under the MIT License:
+@solana/kit and its @solana/* dependencies, bs58 and base-x.
