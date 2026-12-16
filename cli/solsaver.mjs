@@ -1,0 +1,457 @@
+#!/usr/bin/env node
+// @ts-check
+/**
+ * SOLSAVER bulk claim: closes thousands of empty token accounts (and withdraws excess rent) for a
+ * wallet whose key is on this machine. Your key never leaves this computer and is never sent to
+ * SOLSAVER. Every transaction is decoded and checked against your own RPC before it is signed.
+ *
+ *   node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json
+ *   node solsaver-cli.cjs status --job <code>
+ *
+ * The service wallet and maximum rate come from an authorization signed by the authority key in
+ * cli/authority.mjs, which is compiled into this client from the public repository.
+ *
+ * Options: --api <url> (default https://solsaver.site), --rpc <url> (default public mainnet),
+ * --parallel <1-8> (default 4), --max-fee-percent <n> (default 10), --yes (skip the confirmation),
+ * --dry-run (check the first batch without signing).
+ */
+import {readFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {createInterface} from 'node:readline/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createKeyPairSignerFromBytes, getTransactionDecoder, getTransactionEncoder} from '@solana/kit';
+import {decodePlan, verifyAgainstChain, verifySimulation, validAddress, VerifyError} from './verify.mjs';
+import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
+import {BULK_AUTHORITY_KEYS} from './authority.mjs';
+
+const VERSION = '1.0.0';
+const GENESIS = {
+  mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
+};
+const LAMPORTS = 1_000_000_000;
+const sol = (/** @type {number | bigint} */ lamports) => (Number(lamports) / LAMPORTS).toFixed(6) + ' SOL';
+const sleep = (/** @type {number} */ ms, /** @type {AbortSignal | undefined} */ signal = undefined) =>
+  delay(ms, undefined, {signal});
+
+/** @param {string[]} argv */
+export function parseArgs(argv) {
+  const [command, ...rest] = argv,
+    options = /** @type {Record<string, string | boolean>} */ ({});
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (!arg.startsWith('--')) throw Error('Unexpected argument: ' + arg);
+    const name = arg.slice(2);
+    if (['yes', 'dry-run', 'help'].includes(name)) options[name] = true;
+    else if (i + 1 < rest.length) options[name] = rest[++i];
+    else throw Error('Missing value for --' + name);
+  }
+  return {command, options};
+}
+
+/** @param {string} base */
+function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signal = undefined) {
+  return async (/** @type {string} */ route, /** @type {any} */ body) => {
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      try {
+        response = await fetcher(base + route, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: {'content-type': 'application/json', 'user-agent': 'solsaver-cli/' + VERSION},
+          signal,
+          ...(body === undefined ? {} : {body: JSON.stringify(body)})
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (attempt >= 5) throw error;
+        await sleep(1000 * 2 ** attempt, signal);
+        continue;
+      }
+      const data = await response.json().catch(() => ({}));
+      // The server caps bulk work so website scans stay fast: wait briefly and ask again.
+      if (response.status === 429 && data.code === 'BULK_BUSY' && attempt < 2000) {
+        await sleep(250 + Math.floor(Math.random() * 250), signal);
+        continue;
+      }
+      if (response.status === 429 || response.status >= 500) {
+        if (attempt >= 6)
+          throw Object.assign(Error(data.error || 'Service busy.'), {status: response.status});
+        await sleep(1500 * 2 ** Math.min(attempt, 4), signal);
+        continue;
+      }
+      if (!response.ok)
+        throw Object.assign(Error(data.error || 'Request failed (' + response.status + ').'), {
+          status: response.status,
+          code: data.code
+        });
+      return data;
+    }
+  };
+}
+
+/** @param {string} url */
+function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ signal = undefined) {
+  let id = 0;
+  return async (/** @type {string} */ method, /** @type {any[]} */ params) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetcher(url, {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          signal,
+          body: JSON.stringify({jsonrpc: '2.0', id: ++id, method, params})
+        });
+        if (response.status === 429 || response.status >= 500)
+          throw Error('RPC busy (' + response.status + ').');
+        const data = await response.json();
+        if (data.error) throw Object.assign(Error(data.error.message || 'RPC error.'), {rpc: true});
+        return data.result;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (/** @type {any} */ (error).rpc || attempt >= 5) throw error;
+        await sleep(800 * 2 ** attempt, signal);
+      }
+    }
+  };
+}
+
+/** @param {string} file */
+async function loadKeypair(file) {
+  const path = file.startsWith('~/') ? homedir() + file.slice(1) : file;
+  const bytes = JSON.parse(await readFile(path, 'utf8'));
+  if (!Array.isArray(bytes) || bytes.length !== 64)
+    throw Error('The keypair file must be a 64-number JSON array (Solana CLI format).');
+  if (bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255))
+    throw Error('The keypair file contains invalid bytes.');
+  return createKeyPairSignerFromBytes(Uint8Array.from(bytes));
+}
+
+/**
+ * Runs a bulk claim. Exported for tests: `fetcher` replaces the network, `log` the console.
+ * @param {Record<string, any>} options
+ */
+export async function claim(
+  options,
+  {fetcher = fetch, log = console.log, ask = askLine, authorityKeys = BULK_AUTHORITY_KEYS} = {}
+) {
+  const job = String(options.job || '');
+  if (!/^[a-f0-9]{48}$/.test(job)) throw Error('Pass the bulk claim code from the SOLSAVER page with --job.');
+  if (!options.keypair) throw Error('Pass your wallet keypair file with --keypair.');
+  const cluster = String(options.cluster || 'mainnet');
+  if (!Object.hasOwn(GENESIS, cluster)) throw Error('Use --cluster mainnet or devnet.');
+  // The authority key is compiled into this client from the public repository. A key passed on
+  // the command line may only repeat it, or stand in where none is published (Devnet labs).
+  const pinned = authorityKeys[/** @type {'mainnet' | 'devnet'} */ (cluster)] || '',
+    authorityKey = String(options['authority-key'] || pinned);
+  if (!validAddress(authorityKey))
+    throw Error(
+      'No bulk authority key is published for ' +
+        cluster +
+        '. Pass an independently verified key with --authority-key.'
+    );
+  if (pinned && authorityKey !== pinned)
+    throw Error('--authority-key does not match the key published with this client.');
+  if (options['service-wallet'] !== undefined && !validAddress(String(options['service-wallet'])))
+    throw Error('Pass the independently verified recipient with --service-wallet.');
+  const cancellation = new AbortController(),
+    base = String(options.api || 'https://solsaver.site').replace(/\/$/, ''),
+    call = api(base, fetcher, cancellation.signal);
+  // The signed authorization may come from a local file or from the site: either way it is only
+  // accepted if the pinned authority signed it, so the site cannot substitute a recipient.
+  const authorizationBytes = options['recipient-authorization']
+    ? await readFile(String(options['recipient-authorization']))
+    : Buffer.from(
+        String((await call('/api/bulk-authorization?cluster=' + cluster))?.authorization ?? ''),
+        'utf8'
+      );
+  const authorization = verifyRecipientAuthorization(authorizationBytes, authorityKey, {cluster}),
+    serviceWallet = String(options['service-wallet'] || authorization.serviceWallet);
+  if (authorization.serviceWallet !== serviceWallet)
+    throw Error('The service wallet does not match the signed recipient authorization.');
+  const rpc = jsonRpc(
+      String(
+        options.rpc ||
+          (cluster === 'devnet' ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
+      ),
+      fetcher,
+      cancellation.signal
+    ),
+    parallel = options['dry-run'] ? 1 : Math.max(1, Math.min(8, Number(options.parallel || 4))),
+    maxBps = Math.round(Number(options['max-fee-percent'] ?? 10) * 100),
+    pollMs = Math.max(10, Number(options['poll-ms'] ?? 2000));
+  if (!Number.isSafeInteger(maxBps) || maxBps < 0 || maxBps > 10000)
+    throw Error('Invalid maximum fee percentage.');
+  if (!Number.isSafeInteger(parallel) || !Number.isFinite(pollMs))
+    throw Error('Invalid parallel or polling setting.');
+  if ((await rpc('getGenesisHash', [])) !== GENESIS[cluster])
+    throw Error('The operator RPC is on the wrong cluster.');
+  const signer = options.signer || (await loadKeypair(String(options.keypair)));
+  const summary = await call('/api/bulk/' + job);
+  if (summary.wallet !== signer.address)
+    throw Error('This keypair is ' + signer.address + ', but the bulk claim is for ' + summary.wallet + '.');
+  if (summary.serviceWallet !== serviceWallet || serviceWallet === signer.address)
+    throw Error('The service wallet does not match the independently verified recipient.');
+  if (
+    !Number.isSafeInteger(summary.serviceFeeBps) ||
+    summary.serviceFeeBps < 0 ||
+    summary.serviceFeeBps > maxBps
+  )
+    throw Error('Service rate ' + summary.serviceFeeBps / 100 + '% is above your --max-fee-percent.');
+  if (summary.serviceFeeBps > authorization.maxFeeBps)
+    throw Error('Service rate exceeds the signed recipient authorization.');
+  log('SOLSAVER bulk claim ' + VERSION);
+  log('Wallet:        ' + summary.wallet);
+  log(
+    'Accounts:      ' +
+      summary.estimate.accounts +
+      ' (' +
+      summary.estimate.close +
+      ' to close, ' +
+      summary.estimate.excess +
+      ' with excess rent)'
+  );
+  log('Found:         about ' + sol(summary.estimate.grossLamports));
+  log(
+    'Service rate:  ' +
+      summary.serviceFeeBps / 100 +
+      '% (standard ' +
+      summary.standardFeeBps / 100 +
+      '%), taken in each transaction'
+  );
+  log(
+    'Transactions:  ' +
+      summary.batches +
+      ', ' +
+      parallel +
+      ' at a time. Each is checked against ' +
+      (options.rpc || 'public mainnet RPC') +
+      ' before signing.'
+  );
+  log('Service wallet: ' + serviceWallet);
+  if (summary.complete) {
+    log('This bulk claim is already complete.');
+    return summary;
+  }
+  if (summary.expired)
+    throw Error(
+      'This job expired. Check its status and reconcile any pending submissions before creating a new job.'
+    );
+  if (summary.states?.blocked)
+    throw Error('This job has a financial discrepancy. Operator review is required.');
+  if (!options.yes && !options['dry-run']) {
+    const answer = await ask('Type CLAIM to start: ');
+    if (answer.trim() !== 'CLAIM') throw Error('Cancelled. Nothing was signed.');
+  }
+  const totals = {transactions: 0, accounts: 0, net: 0n, service: 0n, failed: 0},
+    rentCache = new Map();
+  let stop = false,
+    errors = 0;
+  async function worker() {
+    let waits = 0;
+    while (!stop) {
+      let next;
+      try {
+        next = await call('/api/bulk/' + job + '/next', {});
+      } catch (error) {
+        if (++errors >= 10) throw error;
+        log('  Preparing failed, retrying: ' + /** @type {Error} */ (error).message);
+        await sleep(3000, cancellation.signal);
+        continue;
+      }
+      if (next.done) return;
+      if (next.waiting) {
+        if (++waits > 120)
+          throw Error('Bulk submissions are still pending. Resume after checking their receipts.');
+        await sleep(pollMs, cancellation.signal);
+        continue;
+      }
+      waits = 0;
+      const plan = next.plan,
+        wire = Buffer.from(plan.transaction, 'base64');
+      const decoded = decodePlan(wire, {
+        operator: signer.address,
+        serviceWallet,
+        kind: plan.kind,
+        accounts: plan.accounts
+      });
+      const checked = await verifyAgainstChain(
+        decoded,
+        {operator: signer.address, serviceFeeBps: summary.serviceFeeBps},
+        rpc,
+        rentCache
+      );
+      await verifySimulation(
+        wire,
+        decoded,
+        checked,
+        {operator: signer.address, serviceWallet, serviceFeeBps: summary.serviceFeeBps},
+        rpc
+      );
+      if (Date.now() >= authorization.expiresAt)
+        throw Error('The signed recipient authorization has expired.');
+      if (stop) return;
+      if (options['dry-run']) {
+        await call('/api/bulk/' + job + '/plans/' + plan.id + '/status');
+        log(
+          'Dry run: transaction ' +
+            (next.index + 1) +
+            ' checks out (' +
+            plan.accounts.length +
+            ' accounts, ' +
+            sol(checked.grossLamports) +
+            ', service ' +
+            sol(checked.serviceLamports) +
+            '). Nothing signed.'
+        );
+        stop = true;
+        return;
+      }
+      const tx = getTransactionDecoder().decode(wire),
+        [signatures] = await signer.signTransactions([tx]),
+        signed = Buffer.from(getTransactionEncoder().encode({...tx, signatures})).toString('base64');
+      if (stop) return;
+      if (Date.now() >= authorization.expiresAt)
+        throw Error('The signed recipient authorization expired before submission.');
+      const base = '/api/bulk/' + job + '/plans/' + plan.id;
+      let result = await call(base + '/submit', {transaction: signed});
+      for (
+        let n = 0;
+        !(result.status === 'finalized' && result.settlement) &&
+        !['failed', 'rejected'].includes(result.status) &&
+        n < 60;
+        n++
+      ) {
+        await sleep(pollMs, cancellation.signal);
+        result = await call(base + '/status');
+      }
+      totals.transactions++;
+      if (result.status === 'finalized' && result.settlement?.matched === true) {
+        errors = 0;
+        totals.accounts += plan.accounts.length;
+        totals.net += BigInt(plan.customerNetLamports);
+        totals.service += BigInt(plan.serviceFeeLamports);
+        log(
+          '[' +
+            String(next.index + 1).padStart(String(next.batches).length) +
+            '/' +
+            next.batches +
+            '] ' +
+            plan.accounts.length +
+            ' accounts · +' +
+            sol(plan.customerNetLamports) +
+            ' · ' +
+            (result.signature || '')
+        );
+      } else if (!['failed', 'rejected'].includes(result.status)) {
+        throw Error('A submitted batch is unresolved. Check its status before continuing.');
+      } else {
+        totals.failed++;
+        log(
+          '[' +
+            (next.index + 1) +
+            '/' +
+            next.batches +
+            '] not confirmed (' +
+            (result.error || result.status) +
+            '). It will be retried.'
+        );
+        if (++errors >= 10)
+          throw Error('Too many failed transactions in a row. Run the same command again later.');
+      }
+    }
+  }
+  const workers = Array.from({length: parallel}, worker);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    stop = true;
+    cancellation.abort();
+    await Promise.allSettled(workers);
+    log('Stopped. Check the bulk status for any submissions already sent before resuming.');
+    throw error;
+  }
+  const final = await call('/api/bulk/' + job);
+  log('');
+  log(
+    'Done this run: ' +
+      totals.accounts +
+      ' accounts in ' +
+      totals.transactions +
+      ' transactions, ' +
+      sol(totals.net) +
+      ' to your wallet.'
+  );
+  for (const line of finalReport(final)) log(line);
+  return final;
+}
+
+/**
+ * What happened to every account, and the one thing to do next.
+ * @param {any} final the job summary from the server
+ */
+export function finalReport(final) {
+  const done = final.done || {},
+    closed = done.closed ?? done.accounts ?? 0,
+    withdrawn = done.withdrawn ?? 0,
+    states = final.states || {},
+    open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0),
+    lines = [
+      'Whole bulk claim: ' +
+        closed +
+        ' accounts closed' +
+        (withdrawn ? ', ' + withdrawn + ' kept open with their excess SOL withdrawn' : '') +
+        '. ' +
+        sol(done.netLamports || 0) +
+        ' to you, ' +
+        sol(done.serviceLamports || 0) +
+        ' service share.'
+    ];
+  if (final.skipped) lines.push(final.skipped + ' accounts changed after the scan and were left untouched.');
+  if (final.failed?.transactions)
+    lines.push(
+      final.failed.transactions +
+        ' transactions (' +
+        final.failed.accounts +
+        ' accounts) failed three times and were left as they are. Scan the wallet again and start a new bulk claim to retry them.'
+    );
+  if (states.blocked)
+    lines.push('A settlement differs from its review. Nothing more is sent: contact support@solsaver.site.');
+  else if (open) lines.push('Some transactions are still open. Run the same command again to continue.');
+  else if (final.complete) lines.push('Everything is claimed.');
+  return lines;
+}
+
+async function askLine(/** @type {string} */ question) {
+  const rl = createInterface({input: process.stdin, output: process.stdout});
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const {command, options} = parseArgs(argv);
+  if (!command || options.help || !['claim', 'status'].includes(command)) {
+    console.log(
+      'Usage:\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes]\n  node solsaver-cli.cjs status --job <code>\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nYour key stays on this computer.'
+    );
+    return;
+  }
+  if (command === 'status') {
+    const summary = await api(String(options.api || 'https://solsaver.site').replace(/\/$/, ''))(
+      '/api/bulk/' + options.job
+    );
+    console.log(JSON.stringify(summary, null, 2));
+    return;
+  }
+  await claim(options);
+}
+
+if (process.argv[1] && /solsaver(-cli)?\.(m?js|cjs)$/.test(process.argv[1]))
+  main().catch(error => {
+    console.error(
+      error instanceof VerifyError ? 'Stopped before signing: ' + error.message : 'Error: ' + error.message
+    );
+    process.exit(1);
+  });

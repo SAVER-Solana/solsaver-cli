@@ -1,0 +1,58 @@
+name: Release
+# Builds the client from this repository and publishes it as a release named after its SHA-256,
+# with a SHA256SUMS file and a signed build-provenance attestation anyone can verify.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Name the release after the client's SHA-256
+        id: hash
+        run: |
+          cp dist/solsaver-cli.cjs solsaver-cli.cjs
+          sha=$(sha256sum solsaver-cli.cjs | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=cli-${sha:0:12}" >> "$GITHUB_OUTPUT"
+          echo "$sha  solsaver-cli.cjs" > SHA256SUMS
+      - name: Check for an existing release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.hash.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest build provenance
+        if: steps.existing.outputs.exists == 'false'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: solsaver-cli.cjs
+      - name: Publish the release
+        if: steps.existing.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.hash.outputs.tag }}" solsaver-cli.cjs SHA256SUMS \
+            --target "${{ github.sha }}" \
+            --latest \
+            --title "solsaver-cli ${{ steps.hash.outputs.tag }}" \
+            --notes "Built by GitHub Actions from commit ${{ github.sha }}. SHA-256: ${{ steps.hash.outputs.sha }}. Verify with: shasum -a 256 -c SHA256SUMS && gh attestation verify solsaver-cli.cjs -R ${{ github.repository }}"
