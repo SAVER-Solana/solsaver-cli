@@ -31,6 +31,14 @@ const GENESIS = {
 };
 const LAMPORTS = 1_000_000_000;
 const sol = (/** @type {number | bigint} */ lamports) => (Number(lamports) / LAMPORTS).toFixed(6) + ' SOL';
+/** The host of an RPC URL, never its path or query, which may hold an API key. */
+export function rpcHost(url) {
+  try {
+    return new URL(url).host || 'your RPC';
+  } catch {
+    return 'your RPC';
+  }
+}
 const sleep = (/** @type {number} */ ms, /** @type {AbortSignal | undefined} */ signal = undefined) =>
   delay(ms, undefined, {signal});
 
@@ -42,7 +50,7 @@ export function parseArgs(argv) {
     const arg = rest[i];
     if (!arg.startsWith('--')) throw Error('Unexpected argument: ' + arg);
     const name = arg.slice(2);
-    if (['yes', 'dry-run', 'help'].includes(name)) options[name] = true;
+    if (['yes', 'dry-run', 'help', 'json'].includes(name)) options[name] = true;
     else if (i + 1 < rest.length) options[name] = rest[++i];
     else throw Error('Missing value for --' + name);
   }
@@ -150,7 +158,7 @@ export async function claim(
         '. Pass an independently verified key with --authority-key.'
     );
   if (pinned && authorityKey !== pinned)
-    throw Error('--authority-key does not match the key published with this client.');
+    throw new VerifyError('--authority-key does not match the key published with this client.');
   if (options['service-wallet'] !== undefined && !validAddress(String(options['service-wallet'])))
     throw Error('Pass the independently verified recipient with --service-wallet.');
   const cancellation = new AbortController(),
@@ -164,18 +172,22 @@ export async function claim(
         String((await call('/api/bulk-authorization?cluster=' + cluster))?.authorization ?? ''),
         'utf8'
       );
-  const authorization = verifyRecipientAuthorization(authorizationBytes, authorityKey, {cluster}),
-    serviceWallet = String(options['service-wallet'] || authorization.serviceWallet);
+  let authorization;
+  try {
+    authorization = verifyRecipientAuthorization(authorizationBytes, authorityKey, {cluster});
+  } catch (error) {
+    throw new VerifyError(/** @type {Error} */ (error).message);
+  }
+  const serviceWallet = String(options['service-wallet'] || authorization.serviceWallet);
   if (authorization.serviceWallet !== serviceWallet)
-    throw Error('The service wallet does not match the signed recipient authorization.');
-  const rpc = jsonRpc(
-      String(
-        options.rpc ||
-          (cluster === 'devnet' ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
-      ),
-      fetcher,
-      cancellation.signal
-    ),
+    throw new VerifyError('The service wallet does not match the signed recipient authorization.');
+  // An RPC URL often carries an API key: it can come from SOLSAVER_RPC, and only its host is shown.
+  const rpcUrl = String(
+    options.rpc ||
+      (typeof process !== 'undefined' ? process.env.SOLSAVER_RPC : '') ||
+      (cluster === 'devnet' ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
+  );
+  const rpc = jsonRpc(rpcUrl, fetcher, cancellation.signal),
     parallel = options['dry-run'] ? 1 : Math.max(1, Math.min(8, Number(options.parallel || 4))),
     maxBps = Math.round(Number(options['max-fee-percent'] ?? 10) * 100),
     pollMs = Math.max(10, Number(options['poll-ms'] ?? 2000));
@@ -190,15 +202,17 @@ export async function claim(
   if (summary.wallet !== signer.address)
     throw Error('This keypair is ' + signer.address + ', but the bulk claim is for ' + summary.wallet + '.');
   if (summary.serviceWallet !== serviceWallet || serviceWallet === signer.address)
-    throw Error('The service wallet does not match the independently verified recipient.');
+    throw new VerifyError('The service wallet does not match the independently verified recipient.');
   if (
     !Number.isSafeInteger(summary.serviceFeeBps) ||
     summary.serviceFeeBps < 0 ||
     summary.serviceFeeBps > maxBps
   )
-    throw Error('Service rate ' + summary.serviceFeeBps / 100 + '% is above your --max-fee-percent.');
+    throw new VerifyError(
+      'Service rate ' + summary.serviceFeeBps / 100 + '% is above your --max-fee-percent.'
+    );
   if (summary.serviceFeeBps > authorization.maxFeeBps)
-    throw Error('Service rate exceeds the signed recipient authorization.');
+    throw new VerifyError('Service rate exceeds the signed recipient authorization.');
   log('SOLSAVER bulk claim ' + VERSION);
   log('Wallet:        ' + summary.wallet);
   log(
@@ -224,7 +238,7 @@ export async function claim(
       ', ' +
       parallel +
       ' at a time. Each is checked against ' +
-      (options.rpc || 'public mainnet RPC') +
+      rpcHost(rpcUrl) +
       ' before signing.'
   );
   log('Service wallet: ' + serviceWallet);
@@ -237,7 +251,7 @@ export async function claim(
       'This job expired. Check its status and reconcile any pending submissions before creating a new job.'
     );
   if (summary.states?.blocked)
-    throw Error('This job has a financial discrepancy. Operator review is required.');
+    throw new VerifyError('This job has a financial discrepancy. Operator review is required.');
   if (!options.yes && !options['dry-run']) {
     const answer = await ask('Type CLAIM to start: ');
     if (answer.trim() !== 'CLAIM') throw Error('Cancelled. Nothing was signed.');
@@ -288,7 +302,7 @@ export async function claim(
         rpc
       );
       if (Date.now() >= authorization.expiresAt)
-        throw Error('The signed recipient authorization has expired.');
+        throw new VerifyError('The signed recipient authorization has expired.');
       if (stop) return;
       if (options['dry-run']) {
         await call('/api/bulk/' + job + '/plans/' + plan.id + '/status');
@@ -311,7 +325,7 @@ export async function claim(
         signed = Buffer.from(getTransactionEncoder().encode({...tx, signatures})).toString('base64');
       if (stop) return;
       if (Date.now() >= authorization.expiresAt)
-        throw Error('The signed recipient authorization expired before submission.');
+        throw new VerifyError('The signed recipient authorization expired before submission.');
       const base = '/api/bulk/' + job + '/plans/' + plan.id;
       let result = await call(base + '/submit', {transaction: signed});
       for (
@@ -371,6 +385,10 @@ export async function claim(
     throw error;
   }
   const final = await call('/api/bulk/' + job);
+  if (options['dry-run']) {
+    log('Dry run passed. Nothing was signed.');
+    return {...final, dryRun: true};
+  }
   log('');
   log(
     'Done this run: ' +
@@ -421,8 +439,24 @@ export function finalReport(final) {
   return lines;
 }
 
-async function askLine(/** @type {string} */ question) {
-  const rl = createInterface({input: process.stdin, output: process.stdout});
+/**
+ * Exit codes for scripts and monitoring:
+ * 0 finished and verified (or a passed dry run), 1 technical error, 2 finished with accounts left
+ * (failed or skipped), 3 work still open or awaiting reconciliation, 4 a security check refused.
+ */
+export const EXIT_CODES = Object.freeze({done: 0, error: 1, partial: 2, pending: 3, refused: 4});
+/** @param {any} final the job summary from the server */
+export function exitCode(final) {
+  if (final?.dryRun) return EXIT_CODES.done;
+  const states = final?.states || {},
+    open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
+  if (states.blocked || open) return EXIT_CODES.pending;
+  if (final?.failed?.transactions || final?.skipped) return EXIT_CODES.partial;
+  return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
+}
+
+async function askLine(/** @type {string} */ question, output = process.stdout) {
+  const rl = createInterface({input: process.stdin, output});
   try {
     return await rl.question(question);
   } finally {
@@ -434,24 +468,39 @@ export async function main(argv = process.argv.slice(2)) {
   const {command, options} = parseArgs(argv);
   if (!command || options.help || !['claim', 'status'].includes(command)) {
     console.log(
-      'Usage:\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes]\n  node solsaver-cli.cjs status --job <code>\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nYour key stays on this computer.'
+      'Usage:\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes] [--json]\n  node solsaver-cli.cjs status --job <code> [--json]\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nThe RPC URL can also come from SOLSAVER_RPC; only its host is ever printed.\n--json prints one JSON result on stdout and progress on stderr.\nExit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting reconciliation, 4 refused by a security check.\nYour key stays on this computer.'
     );
-    return;
+    return EXIT_CODES.done;
   }
-  if (command === 'status') {
-    const summary = await api(String(options.api || 'https://solsaver.site').replace(/\/$/, ''))(
+  const json = options.json === true,
+    log = json ? (/** @type {string} */ line) => console.error(line) : console.log;
+  let result;
+  if (command === 'status')
+    result = await api(String(options.api || 'https://solsaver.site').replace(/\/$/, ''))(
       '/api/bulk/' + options.job
     );
-    console.log(JSON.stringify(summary, null, 2));
-    return;
-  }
-  await claim(options);
+  else
+    result = await claim(options, {
+      log,
+      ask: question => askLine(question, json ? process.stderr : process.stdout)
+    });
+  const code = exitCode(result);
+  if (json || command === 'status')
+    console.log(JSON.stringify({exitCode: code, ...result}, null, json ? 0 : 2));
+  return code;
 }
 
 if (process.argv[1] && /solsaver(-cli)?\.(m?js|cjs)$/.test(process.argv[1]))
-  main().catch(error => {
-    console.error(
-      error instanceof VerifyError ? 'Stopped before signing: ' + error.message : 'Error: ' + error.message
-    );
-    process.exit(1);
-  });
+  main()
+    .then(code => {
+      process.exitCode = code;
+    })
+    .catch(error => {
+      const code = error instanceof VerifyError ? EXIT_CODES.refused : EXIT_CODES.error;
+      if (process.argv.includes('--json'))
+        console.log(JSON.stringify({exitCode: code, error: error.message}));
+      console.error(
+        error instanceof VerifyError ? 'Stopped before signing: ' + error.message : 'Error: ' + error.message
+      );
+      process.exitCode = code;
+    });

@@ -2,6 +2,14 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## cli-1e3abcf29018
+
+- Documented exit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting
+  reconciliation, 4 refused by a security check.
+- `--json` prints one JSON result for scripts and monitoring.
+- The RPC URL can come from `SOLSAVER_RPC`, and only its host is printed.
+- A passed dry run reports success, so it can be chained with `&&` before the claim.
+
 ## cli-309a33a4e718
 
 First public release.

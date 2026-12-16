@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {decodePlan, verifyAgainstChain, verifySimulation, VerifyError} from '../cli/verify.mjs';
 import {verifyRecipientAuthorization} from '../cli/recipient-authorization.mjs';
-import {claim, finalReport, parseArgs} from '../cli/solsaver.mjs';
+import {claim, finalReport, parseArgs, exitCode, rpcHost} from '../cli/solsaver.mjs';
 import {BULK_AUTHORITY_KEYS} from '../cli/authority.mjs';
 import {createTestAuthorization} from './authorization-helper.mjs';
 
@@ -177,4 +177,15 @@ test('the final report names closed, kept, skipped, failed and open work and the
   assert.match(finalReport({...base, states: {pending: 1}}).join('\n'), /Run the same command again/);
   assert.match(finalReport({...base, states: {blocked: 1}}).join('\n'), /contact support/);
   assert.deepEqual(parseArgs(['claim', '--job', 'x', '--yes']), {command: 'claim', options: {job: 'x', yes: true}});
+});
+
+test('exit codes tell scripts whether everything was claimed, and RPC keys are never printed', () => {
+  assert.equal(exitCode({complete: true, states: {finalized: 3}}), 0);
+  assert.equal(exitCode({dryRun: true, states: {pending: 9}}), 0);
+  assert.equal(exitCode({complete: false, states: {failed: 1}, failed: {transactions: 1}}), 2);
+  assert.equal(exitCode({complete: true, states: {finalized: 2}, skipped: 4}), 2);
+  assert.equal(exitCode({states: {submitted: 1}}), 3);
+  assert.equal(exitCode({states: {blocked: 1}}), 3);
+  assert.equal(rpcHost('https://mainnet.helius-rpc.com/?api-key=secret-key'), 'mainnet.helius-rpc.com');
+  assert.deepEqual(parseArgs(['claim', '--json']), {command: 'claim', options: {json: true}});
 });

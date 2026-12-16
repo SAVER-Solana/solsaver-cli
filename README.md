@@ -83,9 +83,13 @@ Scan your wallet on [solsaver.site](https://solsaver.site). For a large wallet t
 one-command claim with a private job code, valid for 48 hours.
 
 ```sh
-node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json --dry-run
-node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json
+node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json --dry-run && \
+  node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json
 ```
+
+The page gives you the same as one line for macOS / Linux and one for Windows PowerShell, each of
+which downloads the client, checks its SHA-256 and runs the dry run before the claim, stopping at
+the first failure.
 
 The dry run checks one transaction without signing. The claim asks you to type `CLAIM`, then works
 through the batches. You can stop at any time and run the same command again; finished batches
@@ -100,6 +104,20 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
 | `--yes` | Skip the `CLAIM` prompt |
+| `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
+
+The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
+printed, so an API key in the URL does not end up in logs or screenshots.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Finished and verified, or a dry run that passed |
+| 1 | Technical error (network, RPC, file) |
+| 2 | Finished with accounts left: some failed three times or changed and were skipped |
+| 3 | Work still open or awaiting reconciliation: run the same command again later |
+| 4 | Refused by a security check before signing |
 
 `node solsaver-cli.cjs status --job <code>` shows progress.
 
