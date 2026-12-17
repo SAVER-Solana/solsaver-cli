@@ -1,13 +1,20 @@
-# solsaver-cli
+# SOLSAVER CLI — Solana Bulk Token Account Cleanup & SOL Rent Recovery
 
-The bulk claim client for [SOLSAVER](https://solsaver.site). It closes empty Solana token
-accounts and withdraws excess rent from token accounts for a wallet whose keypair file is on
-your own computer, in batches of up to 48 accounts per transaction.
+Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and withdrawing excess rent from existing token accounts. Designed for active traders, trading bots, market makers and developers who manage large wallets using local Solana keypair files.
 
-It is meant for wallets with hundreds or thousands of eligible accounts (bots, market makers,
-scripts), where approving every batch in a browser wallet is impractical. It handles empty token
-accounts and excess rent only; other recovery types are claimed on the website. Everyone else can claim on
-[solsaver.site](https://solsaver.site) with their wallet as usual.
+[Scan your wallet](https://solsaver.site) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
+
+## What it does
+
+- Close eligible empty Solana token accounts and recover their rent deposits.
+- Withdraw supported excess rent while keeping the token account open.
+- Process hundreds or thousands of accounts in batches of up to 48 accounts per transaction, subject to transaction limits.
+- Verify each transaction independently against your chosen Solana RPC, simulate it and sign locally.
+- Resume interrupted recovery jobs and report results as JSON for automation.
+
+The [SOLSAVER website](https://solsaver.site) discovers eligible accounts and creates the bulk recovery job. Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
+
+Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
 
 ## Your key never leaves your computer
 
@@ -79,6 +86,8 @@ npm run build    # writes dist/solsaver-cli.cjs
 
 ## Use
 
+Before cleanup, pause automated trading if appropriate and check whether your strategies depend on keeping particular empty token accounts open. Have enough SOL for network fees. Bulk recovery does not include a fee advance.
+
 Scan your wallet on [solsaver.site](https://solsaver.site). For a large wallet the results offer a
 one-command claim with a private job code, valid for 48 hours.
 
@@ -137,4 +146,4 @@ rate before you confirm.
 
 ## Contact
 
-support@solsaver.site
+[support@solsaver.site](mailto:support@solsaver.site) · [X](https://x.com/solana_saver) · [Telegram](https://t.me/SOLSAVERcommunity)
