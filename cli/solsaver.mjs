@@ -124,14 +124,33 @@ function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ si
 }
 
 /** @param {string} file */
-async function loadKeypair(file) {
+// Every failure reading or parsing the keypair file gives the same fixed message: Node's own errors
+// (a JSON syntax error, for one) can quote part of the file, and the file is the private key.
+const KEYPAIR_ERROR = 'Invalid keypair file. Expected a valid Solana CLI keypair. No transaction was signed.';
+export async function loadKeypair(file) {
   const path = file.startsWith('~/') ? homedir() + file.slice(1) : file;
-  const bytes = JSON.parse(await readFile(path, 'utf8'));
-  if (!Array.isArray(bytes) || bytes.length !== 64)
-    throw Error('The keypair file must be a 64-number JSON array (Solana CLI format).');
-  if (bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255))
-    throw Error('The keypair file contains invalid bytes.');
-  return createKeyPairSignerFromBytes(Uint8Array.from(bytes));
+  let bytes;
+  try {
+    bytes = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    // A missing or unreadable file names only the path the user typed, never the contents.
+    if (error?.code === 'ENOENT')
+      throw Error('Keypair file not found: ' + file + '. No transaction was signed.');
+    if (error?.code === 'EACCES')
+      throw Error('Keypair file cannot be read: ' + file + '. No transaction was signed.');
+    throw Error(KEYPAIR_ERROR);
+  }
+  if (
+    !Array.isArray(bytes) ||
+    bytes.length !== 64 ||
+    bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)
+  )
+    throw Error(KEYPAIR_ERROR);
+  try {
+    return await createKeyPairSignerFromBytes(Uint8Array.from(bytes));
+  } catch {
+    throw Error(KEYPAIR_ERROR);
+  }
 }
 
 /**

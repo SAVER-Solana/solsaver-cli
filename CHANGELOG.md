@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## cli-3e7c504747d6
+
+- A missing, unreadable or malformed keypair file gives a fixed error message that never
+  includes any of the file's contents, and states that nothing was signed.
+
 ## cli-1e3abcf29018
 
 - Documented exit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting
