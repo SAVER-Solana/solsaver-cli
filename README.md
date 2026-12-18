@@ -132,9 +132,32 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 ## Fees
 
-The service share is taken inside each transaction at a volume rate: the normal cleanup rate on
-the first 10 SOL recovered and 5% above, never more than the signed maximum. The client shows the
-rate before you confirm.
+**Simple, transparent pricing.** The more SOL you recover, the lower your effective fee.
+
+- 10% on the first 10 SOL recovered.
+- 5% on the portion above 10 SOL.
+- Free scanning.
+- No upfront payment: the fee is taken inside each claim transaction.
+
+| SOL recovered | Service fee | You receive |
+| --- | --- | --- |
+| 1 SOL | 0.10 SOL | 0.90 SOL |
+| 10 SOL | 1 SOL | 9 SOL |
+| 20 SOL | 1.50 SOL | 18.50 SOL |
+| 50 SOL | 3 SOL | 47 SOL |
+| 100 SOL | 5.50 SOL | 94.50 SOL |
+| 1,000 SOL | 50.50 SOL | 949.50 SOL |
+
+Illustrative bulk claim examples, before network fees (5,000 lamports per transaction plus any
+priority fee). Your claim gets one overall rate from the scan's estimate, rounded down to whole
+hundredths of a percent in your favour; each transaction pays its network fee first and the service
+fee is that rate of the rest. The exact calculation is in [cli/pricing.mjs](cli/pricing.mjs), the
+same code the service uses.
+
+Before you confirm, the client shows the pricing, the service fee and its overall rate, the network
+fees and what you receive. It refuses any rate above `--max-fee-percent` (default 10) or above the
+maximum in the signed recipient authorization. Claiming in the browser on solsaver.site uses the
+standard website rates instead, without a volume discount.
 
 ## More
 

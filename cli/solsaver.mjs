@@ -23,6 +23,7 @@ import {createKeyPairSignerFromBytes, getTransactionDecoder, getTransactionEncod
 import {decodePlan, verifyAgainstChain, verifySimulation, validAddress, VerifyError} from './verify.mjs';
 import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
+import {formatPercent, pricingSentence} from './pricing.mjs';
 
 const VERSION = '1.0.0';
 const GENESIS = {
@@ -153,6 +154,40 @@ export async function loadKeypair(file) {
   }
 }
 
+/** Base network fee per transaction (one signature); a priority fee, if any, comes on top. */
+const BASE_FEE_LAMPORTS = 5000;
+/**
+ * The confirmation screen's fee lines, in plain words: how the rate is made, what the service
+ * takes, the network fees and what reaches the wallet. Every amount is an estimate from the scan;
+ * each transaction shows its exact split before it is signed.
+ * @param {any} summary the job summary from the server
+ */
+export function feeLines(summary) {
+  const gross = Number(summary.estimate?.grossLamports) || 0,
+    bps = summary.serviceFeeBps,
+    network = (Number(summary.batches) || 0) * BASE_FEE_LAMPORTS,
+    // The network fee is paid first in each transaction; the service share is taken from the rest.
+    service = Number((BigInt(Math.max(0, gross - network)) * BigInt(bps)) / 10000n),
+    pricing = summary.pricing,
+    lines = [];
+  if (pricing && Number.isSafeInteger(pricing.stepLamports) && Number.isSafeInteger(pricing.aboveBps))
+    lines.push('Pricing:       ' + pricingSentence(summary.standardFeeBps, pricing));
+  lines.push(
+    'Service fee:   about ' +
+      sol(service) +
+      ' (' +
+      formatPercent(bps) +
+      (bps < summary.standardFeeBps ? ' overall, standard ' + formatPercent(summary.standardFeeBps) : '') +
+      '), taken inside each transaction',
+    'Network fees:  about ' +
+      sol(network) +
+      ' (' +
+      BASE_FEE_LAMPORTS +
+      ' lamports per transaction, plus any priority fee)',
+    'You receive:   about ' + sol(Math.max(0, gross - network - service))
+  );
+  return lines;
+}
 /**
  * Runs a bulk claim. Exported for tests: `fetcher` replaces the network, `log` the console.
  * @param {Record<string, any>} options
@@ -244,13 +279,7 @@ export async function claim(
       ' with excess rent)'
   );
   log('Found:         about ' + sol(summary.estimate.grossLamports));
-  log(
-    'Service rate:  ' +
-      summary.serviceFeeBps / 100 +
-      '% (standard ' +
-      summary.standardFeeBps / 100 +
-      '%), taken in each transaction'
-  );
+  for (const line of feeLines(summary)) log(line);
   log(
     'Transactions:  ' +
       summary.batches +
