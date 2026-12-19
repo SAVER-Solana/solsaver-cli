@@ -2,7 +2,7 @@
 
 Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and withdrawing excess rent from existing token accounts. Designed for active traders, trading bots, market makers and developers who manage large wallets using local Solana keypair files.
 
-[Scan your wallet](https://solsaver.site) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
+[Scan your wallet](https://solsaver.site) · [Developer quickstart](https://solsaver.site/developer) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
 
 ## What it does
 
