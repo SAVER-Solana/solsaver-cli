@@ -25,7 +25,7 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -43,18 +43,52 @@ export function rpcHost(url) {
 const sleep = (/** @type {number} */ ms, /** @type {AbortSignal | undefined} */ signal = undefined) =>
   delay(ms, undefined, {signal});
 
+// Refuse unrepresentable caps. Rounding up would permit a fee above the requested ceiling.
+/** @param {string | number} input */
+export function feeCapBps(input) {
+  const value = String(input);
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value)) throw Error('Use a fee cap with at most two decimal places.');
+  const [whole, part = ''] = value.split('.');
+  const bps = Number(whole) * 100 + Number(part.padEnd(2, '0'));
+  if (bps > 10000) throw Error('Invalid maximum fee percentage.');
+  return bps;
+}
+
 /** @param {string[]} argv */
 export function parseArgs(argv) {
   const [command, ...rest] = argv,
     options = /** @type {Record<string, string | boolean>} */ ({});
+  const flags = new Set(['yes', 'dry-run', 'help', 'json']);
+  const values = new Set([
+    'job',
+    'keypair',
+    'cluster',
+    'authority-key',
+    'recipient-authorization',
+    'service-wallet',
+    'api',
+    'rpc',
+    'parallel',
+    'max-fee-percent',
+    'poll-ms'
+  ]);
   for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i];
-    if (!arg.startsWith('--')) throw Error('Unexpected argument: ' + arg);
-    const name = arg.slice(2);
-    if (['yes', 'dry-run', 'help', 'json'].includes(name)) options[name] = true;
-    else if (i + 1 < rest.length) options[name] = rest[++i];
-    else throw Error('Missing value for --' + name);
+    const arg = rest[i],
+      name = arg.slice(2);
+    if (!arg.startsWith('--') || (!flags.has(name) && !values.has(name)))
+      throw Error('Unknown argument. Use --help for supported options.');
+    if (Object.hasOwn(options, name)) throw Error('Duplicate option --' + name);
+    if (flags.has(name)) {
+      options[name] = true;
+      continue;
+    }
+    const value = rest[++i];
+    if (!value?.trim() || value.startsWith('--')) throw Error('Missing value for --' + name);
+    if (name === 'max-fee-percent') feeCapBps(value);
+    if (name === 'parallel' && !/^[1-8]$/.test(value)) throw Error('Use --parallel 1 through 8.');
+    options[name] = value;
   }
+  if (options.yes && options['dry-run']) throw Error('Do not combine --yes and --dry-run.');
   return {command, options};
 }
 
@@ -65,6 +99,7 @@ function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signa
       let response;
       try {
         response = await fetcher(base + route, {
+          redirect: 'error',
           method: body === undefined ? 'GET' : 'POST',
           headers: {'content-type': 'application/json', 'user-agent': 'solsaver-cli/' + VERSION},
           signal,
@@ -105,6 +140,7 @@ function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ si
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await fetcher(url, {
+          redirect: 'error',
           method: 'POST',
           headers: {'content-type': 'application/json'},
           signal,
@@ -243,7 +279,7 @@ export async function claim(
   );
   const rpc = jsonRpc(rpcUrl, fetcher, cancellation.signal),
     parallel = options['dry-run'] ? 1 : Math.max(1, Math.min(8, Number(options.parallel || 4))),
-    maxBps = Math.round(Number(options['max-fee-percent'] ?? 10) * 100),
+    maxBps = feeCapBps(options['max-fee-percent'] ?? 10),
     pollMs = Math.max(10, Number(options['poll-ms'] ?? 2000));
   if (!Number.isSafeInteger(maxBps) || maxBps < 0 || maxBps > 10000)
     throw Error('Invalid maximum fee percentage.');
@@ -306,7 +342,8 @@ export async function claim(
   }
   const totals = {transactions: 0, accounts: 0, net: 0n, service: 0n, failed: 0},
     rentCache = new Map();
-  let stop = false,
+  let verifiedPreview = false,
+    stop = false,
     errors = 0;
   async function worker() {
     let waits = 0;
@@ -365,6 +402,7 @@ export async function claim(
             sol(checked.serviceLamports) +
             '). Nothing signed.'
         );
+        verifiedPreview = true;
         stop = true;
         return;
       }
@@ -434,7 +472,9 @@ export async function claim(
   }
   const final = await call('/api/bulk/' + job);
   if (options['dry-run']) {
-    log('Dry run passed. Nothing was signed.');
+    if (!verifiedPreview)
+      throw Error('No batch was available to verify. Check the job status. Nothing was signed.');
+    log('Dry run passed for the first available batch. Nothing was signed.');
     return {...final, dryRun: true};
   }
   log('');
@@ -514,12 +554,15 @@ async function askLine(/** @type {string} */ question, output = process.stdout) 
 
 export async function main(argv = process.argv.slice(2)) {
   const {command, options} = parseArgs(argv);
-  if (!command || options.help || !['claim', 'status'].includes(command)) {
+  if (command && command !== '--help' && !['claim', 'status'].includes(command))
+    throw Error('Unknown command. Use claim or status.');
+  if (!command || options.help || command === '--help') {
     console.log(
       'Usage:\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes] [--json]\n  node solsaver-cli.cjs status --job <code> [--json]\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nThe RPC URL can also come from SOLSAVER_RPC; only its host is ever printed.\n--json prints one JSON result on stdout and progress on stderr.\nExit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting reconciliation, 4 refused by a security check.\nYour key stays on this computer.'
     );
     return EXIT_CODES.done;
   }
+  if (!/^[a-f0-9]{48}$/.test(String(options.job || ''))) throw Error('Pass a valid --job code.');
   const json = options.json === true,
     log = json ? (/** @type {string} */ line) => console.error(line) : console.log;
   let result;
@@ -534,7 +577,7 @@ export async function main(argv = process.argv.slice(2)) {
     });
   const code = exitCode(result);
   if (json || command === 'status')
-    console.log(JSON.stringify({exitCode: code, ...result}, null, json ? 0 : 2));
+    console.log(JSON.stringify({...result, exitCode: code}, null, json ? 0 : 2));
   return code;
 }
 

@@ -109,7 +109,7 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | --- | --- |
 | `--rpc <url>` | Your own RPC for every check (recommended at this size). Default: public mainnet |
 | `--parallel <1-8>` | Transactions in flight at once. Default 4 |
-| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10 |
+| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10. At most two decimal places, no rounding |
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
 | `--yes` | Skip the `CLAIM` prompt |

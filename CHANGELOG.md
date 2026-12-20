@@ -4,6 +4,8 @@ Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
 ## Unreleased
 
+- Reject ambiguous flags and fractional basis points. Never follow redirects during API and RPC requests. Dry run checks the first available batch only.
+
 - Clearer fees: the confirmation screen now shows the pricing in plain words, the service fee
   in SOL with its overall rate, the estimated network fees and what you receive.
 - The pricing calculation is published in `cli/pricing.mjs`, the same code the service uses.
