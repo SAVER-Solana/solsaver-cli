@@ -20,12 +20,19 @@ import {homedir} from 'node:os';
 import {createInterface} from 'node:readline/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createKeyPairSignerFromBytes, getTransactionDecoder, getTransactionEncoder} from '@solana/kit';
-import {decodePlan, verifyAgainstChain, verifySimulation, validAddress, VerifyError} from './verify.mjs';
+import {
+  decodePlan,
+  encodeBase58,
+  verifyAgainstChain,
+  verifySimulation,
+  validAddress,
+  VerifyError
+} from './verify.mjs';
 import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -101,7 +108,10 @@ function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signa
         response = await fetcher(base + route, {
           redirect: 'error',
           method: body === undefined ? 'GET' : 'POST',
-          headers: {'content-type': 'application/json', 'user-agent': 'solsaver-cli/' + VERSION},
+          headers: {
+            'content-type': 'application/json',
+            'user-agent': 'solsaver-cli/' + VERSION
+          },
           signal,
           ...(body === undefined ? {} : {body: JSON.stringify(body)})
         });
@@ -119,7 +129,9 @@ function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signa
       }
       if (response.status === 429 || response.status >= 500) {
         if (attempt >= 6)
-          throw Object.assign(Error(data.error || 'Service busy.'), {status: response.status});
+          throw Object.assign(Error(data.error || 'Service busy.'), {
+            status: response.status
+          });
         await sleep(1500 * 2 ** Math.min(attempt, 4), signal);
         continue;
       }
@@ -149,7 +161,10 @@ function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ si
         if (response.status === 429 || response.status >= 500)
           throw Error('RPC busy (' + response.status + ').');
         const data = await response.json();
-        if (data.error) throw Object.assign(Error(data.error.message || 'RPC error.'), {rpc: true});
+        if (data.error)
+          throw Object.assign(Error(data.error.message || 'RPC error.'), {
+            rpc: true
+          });
         return data.result;
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -340,7 +355,13 @@ export async function claim(
     const answer = await ask('Type CLAIM to start: ');
     if (answer.trim() !== 'CLAIM') throw Error('Cancelled. Nothing was signed.');
   }
-  const totals = {transactions: 0, accounts: 0, net: 0n, service: 0n, failed: 0},
+  const totals = {
+      transactions: 0,
+      accounts: 0,
+      net: 0n,
+      service: 0n,
+      failed: 0
+    },
     rentCache = new Map();
   let verifiedPreview = false,
     stop = false,
@@ -379,11 +400,15 @@ export async function claim(
         rpc,
         rentCache
       );
-      await verifySimulation(
+      const simulation = await verifySimulation(
         wire,
         decoded,
         checked,
-        {operator: signer.address, serviceWallet, serviceFeeBps: summary.serviceFeeBps},
+        {
+          operator: signer.address,
+          serviceWallet,
+          serviceFeeBps: summary.serviceFeeBps
+        },
         rpc
       );
       if (Date.now() >= authorization.expiresAt)
@@ -406,12 +431,37 @@ export async function claim(
         stop = true;
         return;
       }
+      // SDK automation supplies a local guard. It sees only independently verified amounts.
+      if (
+        options.beforeSign &&
+        (await options.beforeSign(
+          Object.freeze({
+            accounts: Object.freeze([...plan.accounts]),
+            kind: plan.kind,
+            grossLamports: checked.grossLamports,
+            serviceLamports: checked.serviceLamports,
+            networkFeeLamports: simulation.networkFeeLamports
+          })
+        )) !== true
+      )
+        throw new VerifyError('Local recovery policy refused the batch.');
       const tx = getTransactionDecoder().decode(wire),
         [signatures] = await signer.signTransactions([tx]),
         signed = Buffer.from(getTransactionEncoder().encode({...tx, signatures})).toString('base64');
       if (stop) return;
       if (Date.now() >= authorization.expiresAt)
         throw new VerifyError('The signed recipient authorization expired before submission.');
+      if (
+        options.beforeSubmit &&
+        (await options.beforeSubmit(
+          Object.freeze({
+            signature: encodeBase58(signatures[signer.address]),
+            accounts: Object.freeze([...plan.accounts]),
+            kind: plan.kind
+          })
+        )) !== true
+      )
+        throw new VerifyError('Local recovery policy stopped submission.');
       const base = '/api/bulk/' + job + '/plans/' + plan.id;
       let result = await call(base + '/submit', {transaction: signed});
       for (
@@ -426,6 +476,17 @@ export async function claim(
       }
       totals.transactions++;
       if (result.status === 'finalized' && result.settlement?.matched === true) {
+        if (options.beforeSign) {
+          const signature = encodeBase58(signatures[signer.address]);
+          const status = (await rpc('getSignatureStatuses', [[signature], {searchTransactionHistory: true}]))
+            ?.value?.[0];
+          if (
+            result.signature !== signature ||
+            status?.confirmationStatus !== 'finalized' ||
+            status.err !== null
+          )
+            throw new VerifyError('Independent finality could not be established.');
+        }
         errors = 0;
         totals.accounts += plan.accounts.length;
         totals.net += BigInt(plan.customerNetLamports);
@@ -446,6 +507,7 @@ export async function claim(
         throw Error('A submitted batch is unresolved. Check its status before continuing.');
       } else {
         totals.failed++;
+        if (options.beforeSign) throw Error('Automatic recovery stopped after a failed batch. Check status.');
         log(
           '[' +
             (next.index + 1) +
@@ -460,6 +522,8 @@ export async function claim(
       }
     }
   }
+  if ((options.beforeSign || options.beforeSubmit) && parallel !== 1)
+    throw new VerifyError('Local recovery policy requires sequential execution.');
   const workers = Array.from({length: parallel}, worker);
   try {
     await Promise.all(workers);
@@ -532,7 +596,13 @@ export function finalReport(final) {
  * 0 finished and verified (or a passed dry run), 1 technical error, 2 finished with accounts left
  * (failed or skipped), 3 work still open or awaiting reconciliation, 4 a security check refused.
  */
-export const EXIT_CODES = Object.freeze({done: 0, error: 1, partial: 2, pending: 3, refused: 4});
+export const EXIT_CODES = Object.freeze({
+  done: 0,
+  error: 1,
+  partial: 2,
+  pending: 3,
+  refused: 4
+});
 /** @param {any} final the job summary from the server */
 export function exitCode(final) {
   if (final?.dryRun) return EXIT_CODES.done;

@@ -32,3 +32,7 @@ First public release.
   share and simulation verified against your own RPC.
 - Recipient and highest rate taken from an authorization signed by the built-in authority key.
 - Final report of closed, kept, skipped and failed accounts with the next step.
+
+## 1.1.0
+
+Local SDK execution can supply sequential per-batch policy callbacks after independent RPC verification and before submission. Automation stops after a failed batch instead of retrying it.

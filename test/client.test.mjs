@@ -14,19 +14,21 @@ const bytes = base64 => Buffer.from(base64, 'base64');
 const expected = {operator: v.operator, serviceWallet: v.serviceWallet, kind: 'token', accounts: v.accounts};
 const rpcAccount = info => ({lamports: info.lamports, owner: info.owner, data: [info.data, 'base64']});
 // An RPC stand-in serving the batch accounts in a chosen state.
-const chain = (state = () => v.holdings.empty) => async (method, params) => {
-  if (method === 'getMultipleAccounts')
-    return {
-      context: {slot: 1},
-      value: params[0].map(key =>
-        key === v.operator || key === v.serviceWallet
-          ? {lamports: 1_000_000_000, owner: '11111111111111111111111111111111', data: ['', 'base64']}
-          : rpcAccount(state(key))
-      )
-    };
-  if (method === 'getMinimumBalanceForRentExemption') return v.rentLamports;
-  throw Error('Unexpected RPC method ' + method);
-};
+const chain =
+  (state = () => v.holdings.empty) =>
+  async (method, params) => {
+    if (method === 'getMultipleAccounts')
+      return {
+        context: {slot: 1},
+        value: params[0].map(key =>
+          key === v.operator || key === v.serviceWallet
+            ? {lamports: 1_000_000_000, owner: '11111111111111111111111111111111', data: ['', 'base64']}
+            : rpcAccount(state(key))
+        )
+      };
+    if (method === 'getMinimumBalanceForRentExemption') return v.rentLamports;
+    throw Error('Unexpected RPC method ' + method);
+  };
 
 test('an honest batch decodes to its closures and one bounded service transfer', () => {
   const plan = decodePlan(bytes(v.good.wire), expected);
@@ -47,7 +49,10 @@ test('the service share is bounded by what your own RPC says the accounts hold',
   const checked = await verifyAgainstChain(good, {operator: v.operator, serviceFeeBps: 1000}, chain());
   assert.equal(checked.grossLamports, BigInt(v.grossLamports));
   const over = decodePlan(bytes(v.overRate.wire), expected);
-  await assert.rejects(verifyAgainstChain(over, {operator: v.operator, serviceFeeBps: 1000}, chain()), /above 10%/);
+  await assert.rejects(
+    verifyAgainstChain(over, {operator: v.operator, serviceFeeBps: 1000}, chain()),
+    /above 10%/
+  );
 });
 
 test('refuses accounts that still hold tokens or belong to someone else', async () => {
@@ -130,7 +135,10 @@ test('the recipient authorization must be signed by the authority and be current
     const altered = JSON.parse(signed.envelope);
     altered.payload = Buffer.from(JSON.stringify({serviceWallet: v.thief})).toString('base64');
     assert.throws(
-      () => verifyRecipientAuthorization(Buffer.from(JSON.stringify(altered)), signed.authorityKey, {cluster: 'mainnet'}),
+      () =>
+        verifyRecipientAuthorization(Buffer.from(JSON.stringify(altered)), signed.authorityKey, {
+          cluster: 'mainnet'
+        }),
       /signature is invalid/
     );
   } finally {
@@ -169,14 +177,26 @@ test('the client trusts only its built-in authority key, whatever the site sends
 });
 
 test('the final report names closed, kept, skipped, failed and open work and the next step', () => {
-  const base = {done: {closed: 2400, withdrawn: 60, netLamports: 1, serviceLamports: 1}, skipped: 0, states: {}};
-  assert.match(finalReport({...base, complete: true}).join('\n'), /2400 accounts closed, 60 kept open[\s\S]*Everything is claimed/);
-  const failed = finalReport({...base, states: {failed: 1}, failed: {transactions: 1, accounts: 48}}).join('\n');
+  const base = {
+    done: {closed: 2400, withdrawn: 60, netLamports: 1, serviceLamports: 1},
+    skipped: 0,
+    states: {}
+  };
+  assert.match(
+    finalReport({...base, complete: true}).join('\n'),
+    /2400 accounts closed, 60 kept open[\s\S]*Everything is claimed/
+  );
+  const failed = finalReport({...base, states: {failed: 1}, failed: {transactions: 1, accounts: 48}}).join(
+    '\n'
+  );
   assert.match(failed, /failed three times[\s\S]*new bulk claim/);
   assert.doesNotMatch(failed, /Run the same command again/);
   assert.match(finalReport({...base, states: {pending: 1}}).join('\n'), /Run the same command again/);
   assert.match(finalReport({...base, states: {blocked: 1}}).join('\n'), /contact support/);
-  assert.deepEqual(parseArgs(['claim', '--job', 'x', '--yes']), {command: 'claim', options: {job: 'x', yes: true}});
+  assert.deepEqual(parseArgs(['claim', '--job', 'x', '--yes']), {
+    command: 'claim',
+    options: {job: 'x', yes: true}
+  });
 });
 
 test('exit codes tell scripts whether everything was claimed, and RPC keys are never printed', () => {
@@ -188,4 +208,82 @@ test('exit codes tell scripts whether everything was claimed, and RPC keys are n
   assert.equal(exitCode({states: {blocked: 1}}), 3);
   assert.equal(rpcHost('https://mainnet.helius-rpc.com/?api-key=secret-key'), 'mainnet.helius-rpc.com');
   assert.deepEqual(parseArgs(['claim', '--json']), {command: 'claim', options: {json: true}});
+});
+
+test('automation guard receives independently verified amounts and can refuse before signing', async () => {
+  const auth = await createTestAuthorization(v.serviceWallet);
+  let signs = 0,
+    submits = 0,
+    checked = 0;
+  const fee = 10000,
+    service = v.good.service,
+    gross = v.grossLamports + 100000 * v.accounts.length;
+  const rpc = chain(() => ({...v.holdings.empty, lamports: v.holdings.empty.lamports + 100000}));
+  const site = async (url, init) => {
+    if (url === 'https://rpc.test') {
+      const {method, params} = JSON.parse(init.body);
+      let result;
+      if (method === 'getGenesisHash') result = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+      else if (method === 'getFeeForMessage') result = {value: fee};
+      else if (method === 'simulateTransaction')
+        result = {
+          value: {
+            err: null,
+            accounts: [
+              {lamports: 1000000000 + gross - fee - service},
+              {lamports: 1000000000 + service},
+              ...v.accounts.map(() => null)
+            ]
+          }
+        };
+      else result = await rpc(method, params);
+      return Response.json({result});
+    }
+    if (url.endsWith('/submit')) submits++;
+    if (url.endsWith('/next'))
+      return Response.json({
+        plan: {id: 'b'.repeat(48), transaction: v.good.wire, kind: 'token', accounts: v.accounts}
+      });
+    return Response.json({
+      wallet: v.operator,
+      serviceWallet: v.serviceWallet,
+      serviceFeeBps: 1000,
+      batches: 1,
+      estimate: {accounts: v.accounts.length, close: v.accounts.length, excess: 0, grossLamports: gross}
+    });
+  };
+  try {
+    await assert.rejects(
+      claim(
+        {
+          ...auth.options,
+          job: 'a'.repeat(48),
+          keypair: 'memory',
+          signer: {
+            address: v.operator,
+            signTransactions: async () => {
+              signs++;
+              throw Error('unexpected');
+            }
+          },
+          rpc: 'https://rpc.test',
+          yes: true,
+          parallel: 1,
+          beforeSign(batch) {
+            checked++;
+            assert.equal(batch.networkFeeLamports, 10000n);
+            assert.equal(batch.grossLamports, BigInt(gross));
+            return false;
+          }
+        },
+        {fetcher: site, log: () => {}, authorityKeys: {mainnet: auth.authorityKey}}
+      ),
+      /Local recovery policy refused/
+    );
+    assert.equal(checked, 1);
+    assert.equal(signs, 0);
+    assert.equal(submits, 0);
+  } finally {
+    await auth.close();
+  }
 });
