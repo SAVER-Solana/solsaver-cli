@@ -128,7 +128,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 | 3 | Work still open or awaiting reconciliation: run the same command again later |
 | 4 | Refused by a security check before signing |
 
-`node solsaver-cli.cjs status --job <code>` shows progress.
+`node solsaver-cli.cjs status --job <code>` shows progress. Use `--json` for automation. A timeout can leave a transaction pending. Check status before retrying.
 
 ## Fees
 

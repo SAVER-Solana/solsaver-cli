@@ -287,3 +287,14 @@ test('automation guard receives independently verified amounts and can refuse be
     await auth.close();
   }
 });
+
+test('one lamport stays visible and partial results never promise full recovery', () => {
+  const text = finalReport({
+    done: {netLamports: 1, serviceLamports: 1000000001},
+    complete: true,
+    skipped: 2
+  }).join(' ');
+  assert.match(text, /0\.000000001 SOL to you/);
+  assert.match(text, /1\.000000001 SOL service share/);
+  assert.doesNotMatch(text, /Everything is claimed/);
+});

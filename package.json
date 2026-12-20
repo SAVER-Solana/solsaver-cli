@@ -1,6 +1,6 @@
 {
   "name": "solsaver-cli",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "SOLSAVER bulk claim client: closes empty Solana token accounts and withdraws excess rent from a keypair on your own computer, checking every transaction before it signs.",
   "type": "module",
   "private": true,

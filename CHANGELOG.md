@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.1.1
+
+- Show exact lamport precision in SOL amounts and avoid claiming completion when accounts were skipped.
+- Bound each API and RPC request to 30 seconds. Status prints a readable summary on stderr unless --json is used.
+
 ## Unreleased
 
 - Reject ambiguous flags and fractional basis points. Never follow redirects during API and RPC requests. Dry run checks the first available batch only.

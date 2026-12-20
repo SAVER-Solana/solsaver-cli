@@ -32,13 +32,26 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 };
-const LAMPORTS = 1_000_000_000;
-const sol = (/** @type {number | bigint} */ lamports) => (Number(lamports) / LAMPORTS).toFixed(6) + ' SOL';
+// Keep at least six decimals and preserve single lamports in quotes and receipts.
+function sol(/** @type {number | bigint} */ lamports) {
+  if (typeof lamports !== 'bigint' && !Number.isSafeInteger(lamports))
+    throw new VerifyError('Invalid SOL amount. Check the receipt before continuing.');
+  const n = BigInt(lamports),
+    abs = n < 0n ? -n : n;
+  const decimals = String(abs % 1000000000n)
+    .padStart(9, '0')
+    .replace(/0{1,3}$/, '');
+  return (n < 0n ? '-' : '') + abs / 1000000000n + '.' + decimals + ' SOL';
+}
+function requestSignal(/** @type {AbortSignal | undefined} */ signal) {
+  const timeout = AbortSignal.timeout(30000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 /** The host of an RPC URL, never its path or query, which may hold an API key. */
 export function rpcHost(url) {
   try {
@@ -112,7 +125,7 @@ function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signa
             'content-type': 'application/json',
             'user-agent': 'solsaver-cli/' + VERSION
           },
-          signal,
+          signal: requestSignal(signal),
           ...(body === undefined ? {} : {body: JSON.stringify(body)})
         });
       } catch (error) {
@@ -155,7 +168,7 @@ function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ si
           redirect: 'error',
           method: 'POST',
           headers: {'content-type': 'application/json'},
-          signal,
+          signal: requestSignal(signal),
           body: JSON.stringify({jsonrpc: '2.0', id: ++id, method, params})
         });
         if (response.status === 429 || response.status >= 500)
@@ -587,7 +600,8 @@ export function finalReport(final) {
   if (states.blocked)
     lines.push('A settlement differs from its review. Nothing more is sent: contact support@solsaver.site.');
   else if (open) lines.push('Some transactions are still open. Run the same command again to continue.');
-  else if (final.complete) lines.push('Everything is claimed.');
+  else if (final.complete && !final.skipped && !final.failed?.transactions)
+    lines.push('Everything is claimed.');
   return lines;
 }
 
@@ -636,11 +650,12 @@ export async function main(argv = process.argv.slice(2)) {
   const json = options.json === true,
     log = json ? (/** @type {string} */ line) => console.error(line) : console.log;
   let result;
-  if (command === 'status')
+  if (command === 'status') {
     result = await api(String(options.api || 'https://solsaver.site').replace(/\/$/, ''))(
       '/api/bulk/' + options.job
     );
-  else
+    if (!json) for (const line of finalReport(result)) console.error(line);
+  } else
     result = await claim(options, {
       log,
       ask: question => askLine(question, json ? process.stderr : process.stdout)
@@ -661,7 +676,9 @@ if (process.argv[1] && /solsaver(-cli)?\.(m?js|cjs)$/.test(process.argv[1]))
       if (process.argv.includes('--json'))
         console.log(JSON.stringify({exitCode: code, error: error.message}));
       console.error(
-        error instanceof VerifyError ? 'Stopped before signing: ' + error.message : 'Error: ' + error.message
+        error instanceof VerifyError
+          ? 'Verification stopped. Check job status before retrying: ' + error.message
+          : 'Error: ' + error.message
       );
       process.exitCode = code;
     });

@@ -40,9 +40,9 @@ test('the confirmation screen shows the rule, the fee, network fees and what you
     }),
     [
       'Pricing:       10% on the first 10 SOL recovered, 5% on the part above',
-      'Service fee:   about 1.499996 SOL (7.5% overall, standard 10%), taken inside each transaction',
+      'Service fee:   about 1.49999625 SOL (7.5% overall, standard 10%), taken inside each transaction',
       'Network fees:  about 0.000050 SOL (5000 lamports per transaction, plus any priority fee)',
-      'You receive:   about 18.499954 SOL'
+      'You receive:   about 18.49995375 SOL'
     ]
   );
 });
