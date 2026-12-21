@@ -4,6 +4,23 @@ Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and
 
 [Scan your wallet](https://solsaver.site) · [Developer quickstart](https://solsaver.site/developer) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
 
+## Retired accounts · separate source preview
+
+The optional companion checks an exact SDK revision before importing it. The single-file CLI 1.2.1 download remains bulk-only. The preview adds one-use grants for retired lookup tables, deploy buffers, inactive stake, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/d9bb49ba6068a7c9703ffe4170ccc666d6823db2/operator/README.md) before connecting a bot. No mainnet qualification yet.
+
+From this CLI repository on a POSIX host with Node 22+ run
+
+```sh
+git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
+git -C ../solsaver-sdk checkout --detach d9bb49ba6068a7c9703ffe4170ccc666d6823db2
+export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
+npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
+npm test --prefix "$SOLSAVER_SDK_ROOT/operator"
+node cli/operator.mjs coverage
+```
+
+Coverage needs no credentials. For a private quote configure the adapter and environment in the guide, then run `node cli/operator.mjs preview /absolute/private/policy.json`. Keep execute disabled for previews. Use only the matched SDK checkout for shared journals.
+
 ## What it does
 
 - Close eligible empty Solana token accounts and recover their rent deposits.
