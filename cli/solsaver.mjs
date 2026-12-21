@@ -563,6 +563,14 @@ export async function claim(
         )) !== true
       )
         throw new VerifyError('Local recovery policy refused the batch.');
+      const checkApproval = () => {
+        if (signer.address !== summary.wallet)
+          throw new VerifyError('Signing wallet changed. Review the job again.');
+        if (Date.now() >= authorization.expiresAt)
+          throw new VerifyError('The signed recipient authorization expired.');
+      };
+      if (stop) return;
+      checkApproval();
       const tx = getTransactionDecoder().decode(wire),
         [signatures] = await signer.signTransactions([tx]),
         signed = Buffer.from(
@@ -584,6 +592,8 @@ export async function claim(
         )) !== true
       )
         throw new VerifyError('Local recovery policy stopped submission.');
+      if (stop) return;
+      checkApproval();
       const base = '/api/bulk/' + job + '/plans/' + plan.id;
       let result = await call(base + '/submit', { transaction: signed });
       for (
@@ -601,8 +611,10 @@ export async function claim(
         result.status === 'finalized' &&
         result.settlement?.matched === true
       ) {
+        const signature = encodeBase58(signatures[summary.wallet]);
+        if (result.signature !== signature)
+          throw new VerifyError('Receipt signature mismatch. Check job status.');
         if (options.beforeSign) {
-          const signature = encodeBase58(signatures[signer.address]);
           const status = (
             await rpc('getSignatureStatuses', [
               [signature],
@@ -610,7 +622,6 @@ export async function claim(
             ])
           )?.value?.[0];
           if (
-            result.signature !== signature ||
             status?.confirmationStatus !== 'finalized' ||
             status.err !== null
           )

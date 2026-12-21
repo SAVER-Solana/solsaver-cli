@@ -280,6 +280,12 @@ test('automation guard receives independently verified amounts and can refuse be
       ),
       /Local recovery policy refused/
     );
+    const changing = {address: v.operator, signTransactions() { signs++; throw Error('unexpected'); }};
+    await assert.rejects(claim({
+      ...auth.options, job: 'a'.repeat(48), keypair: 'memory', signer: changing,
+      rpc: 'https://rpc.test', yes: true, parallel: 1,
+      beforeSign() { changing.address = v.serviceWallet; return true; }
+    }, {fetcher: site, log: () => {}, authorityKeys: {mainnet: auth.authorityKey}}), /Signing wallet changed/);
     assert.equal(checked, 1);
     assert.equal(signs, 0);
     assert.equal(submits, 0);
