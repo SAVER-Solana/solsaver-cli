@@ -36,7 +36,7 @@ import { verifyRecipientAuthorization } from './recipient-authorization.mjs';
 import { BULK_AUTHORITY_KEYS } from './authority.mjs';
 import { formatPercent, pricingSentence } from './pricing.mjs';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',

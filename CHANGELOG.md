@@ -2,6 +2,10 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.2.1
+
+Recheck signer identity and authorization before signing and sending. Reject mismatched receipt signatures.
+
 ## 1.2.0
 
 - Add full scans, module status, owner reviews and explicit cleanup quotes using SOLSAVER SDK 0.11.0. Node.js 22+ required.
