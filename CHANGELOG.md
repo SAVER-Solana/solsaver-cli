@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.2.0
+
+- Add full scans, module status, owner reviews and explicit cleanup quotes using SOLSAVER SDK 0.11.0. Node.js 22+ required.
+- Keep approval and signing separate from discovery. Block quotes and review links on incomplete coverage.
+
 ## 1.1.1
 
 - Show exact lamport precision in SOL amounts and avoid claiming completion when accounts were skipped.

@@ -1,0 +1,160 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { expectedModules } from 'solsaver-sdk';
+import { runScan } from '../cli/scan.mjs';
+import { main } from '../cli/solsaver.mjs';
+const wallet = '11111111111111111111111111111111',
+  id = 'b'.repeat(48);
+function fixture(t) {
+  const modules = Object.fromEntries(
+    expectedModules.map((name) => [
+      name,
+      { status: 'complete', findings: [{ private: 'private-finding' }] },
+    ]),
+  );
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    urls.push(url);
+    if (url.endsWith('/release')) return Response.json({});
+    if (url.endsWith('/wallet-handoff'))
+      return Response.json({ token: id, expiresAt: Date.now() + 60000 });
+    assert.equal(url, 'https://solsaver.site/api/scans');
+    assert.equal(JSON.parse(init.body).deep, true);
+    return Response.json({
+      wallet,
+      id,
+      quickStatus: 'complete',
+      quick: { wallet, complete: true, accounts: [] },
+      deepStatus: 'complete',
+      history: { status: 'complete', nonces: [], findings: [], errors: [] },
+      protocols: { status: 'complete', modules },
+    });
+  });
+  return { modules, urls };
+}
+test('all modules use the same deep scan with no signing or private output', async (t) => {
+  const { urls, modules } = fixture(t);
+  let result;
+  const run = () =>
+    runScan(
+      { wallet, json: true },
+      { isTTY: false },
+      (s) => (result = JSON.parse(s)),
+    );
+  assert.equal(await run(), 0);
+  assert.equal(result.modules.length, 40);
+  assert.deepEqual(
+    result.modules.map((m) => m.name),
+    expectedModules,
+  );
+  assert(!JSON.stringify(result).includes('private-finding'));
+  assert(!JSON.stringify(result).includes(wallet));
+  assert(!JSON.stringify(result).includes(id));
+  assert(urls.every((u) => u.endsWith('/scans') || u.endsWith('/release')));
+  for (const name of expectedModules) {
+    const m = modules[name];
+    delete modules[name];
+    assert.equal(await run(), 2);
+    assert(result.modules.every((x) => x.route === 'hold'));
+    modules[name] = m;
+  }
+});
+test('interactive review requires a complete scan and stays out of stdout', async (t) => {
+  const { modules, urls } = fixture(t);
+  let privateText = '',
+    out = '';
+  const run = () =>
+    runScan(
+      { wallet, review: true },
+      { isTTY: true, write: (s) => (privateText += s) },
+      (s) => (out += s),
+    );
+  modules['jupiter-dca'].status = 'partial';
+  assert.equal(await run(), 2);
+  assert(!urls.some((u) => u.endsWith('handoff')));
+  modules['jupiter-dca'].status = 'complete';
+  assert.equal(await run(), 0);
+  assert(privateText.includes('#handoff=' + id));
+  assert(!out.includes(id));
+});
+test('scan rejects signing flags, redirection and unsafe quote parameters before network access', async (t) => {
+  const { urls } = fixture(t);
+  for (const args of [
+    ['--keypair', 'file'],
+    ['--yes'],
+    ['--api', 'https://bad.test'],
+    ['--json', '--review'],
+    ['--quote', '--json'],
+  ])
+    await assert.rejects(main(['scan', '--wallet', wallet, ...args]));
+  await assert.rejects(
+    runScan({ wallet, quote: true }, { isTTY: true }),
+    /min-net/,
+  );
+  assert.equal(urls.length, 0);
+});
+test('explicit quote returns only a private code and never requests a signature', async (t) => {
+  const account = 'So11111111111111111111111111111111111111112',
+    token = 'd'.repeat(48);
+  const modules = Object.fromEntries(
+    expectedModules.map((name) => [name, { status: 'complete', findings: [] }]),
+  );
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url);
+    if (url.endsWith('/api/config'))
+      return Response.json({
+        network: 'mainnet-beta',
+        bulk: { minAccounts: 1 },
+      });
+    if (url.endsWith('/release')) return Response.json({});
+    if (url.endsWith('/bulk'))
+      return Response.json({
+        id: 'c'.repeat(48),
+        wallet,
+        token,
+        serviceWallet: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+        expired: false,
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        serviceFeeBps: 1000,
+        batches: 1,
+        transactionVersion: 1,
+        estimate: { grossLamports: 2039280, accounts: 1, close: 1, excess: 0 },
+      });
+    assert(url.endsWith('/api/scans'));
+    assert(JSON.parse(init.body).deep);
+    return Response.json({
+      wallet,
+      id,
+      quickStatus: 'complete',
+      quick: {
+        wallet,
+        complete: true,
+        accounts: [{ account, status: 'candidate', lamports: 2039280 }],
+      },
+      deepStatus: 'complete',
+      history: { status: 'complete', nonces: [], findings: [], errors: [] },
+      protocols: { status: 'complete', modules },
+    });
+  });
+  let privateText = '',
+    out = '';
+  const run = (cap) =>
+    runScan(
+      {
+        wallet,
+        quote: true,
+        'max-fee-percent': cap,
+        'min-net-lamports': '1000000',
+      },
+      { isTTY: true, write: (s) => (privateText += s) },
+      (s) => (out += s),
+    );
+  await assert.rejects(run('9.99'), { code: 'FEE_LIMIT' });
+  assert(!privateText.includes(token));
+  assert.equal(await run('10'), 0);
+  assert(privateText.includes(token));
+  assert(!out.includes(token));
+  assert(out.includes('1740852'));
+  assert(!calls.some((u) => u.endsWith('/submit')));
+});

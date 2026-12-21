@@ -12,9 +12,26 @@ Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and
 - Verify each transaction independently against your chosen Solana RPC, simulate it and sign locally.
 - Resume interrupted recovery jobs and report results as JSON for automation.
 
-The [SOLSAVER website](https://solsaver.site) discovers eligible accounts and creates the bulk recovery job. Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
+Both this CLI and the [SOLSAVER website](https://solsaver.site) can scan and create a bulk job. Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
 
 Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
+
+## Full scans from CLI 1.2.0
+
+Use Node.js 22+ and the verified GitHub release. Start with a public address. No keypair is needed.
+
+```sh
+node solsaver-cli.cjs modules
+node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS
+node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --review
+node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --quote --max-fee-percent 10 --min-net-lamports 1000000
+```
+
+The shared SDK requests all 40 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
+
+- `inventory` means inspect a holding. `owner-review` means check eligibility with the owner. Neither means a payout is available. Counts can overlap.
+- `--review` prints a private, short-lived link for the owner to review the same report. Use it only in a private terminal without session logging.
+- `--quote` creates a job only for eligible cleanup and prints the sensitive job code on the terminal. It never signs. The example sets a 10% service fee ceiling and an estimated minimum net of 0.001 SOL. Use your own limits. The minimum applies to the estimate, not final proceeds. Run the dry run below before separately approving execution. Apply the same or a stricter fee cap to the claim command.
 
 ## Your key never leaves your computer
 
@@ -77,7 +94,7 @@ Invoke-WebRequest https://github.com/SAVER-Solana/solsaver-cli/releases/latest/d
 The attestation proves the file was built by this repository's release workflow from a specific
 commit. The file is one unminified bundle, so you can also read it.
 
-You can build it yourself (Node.js 20 or newer):
+You can build it yourself (Node.js 22 or newer):
 
 ```sh
 npm ci
