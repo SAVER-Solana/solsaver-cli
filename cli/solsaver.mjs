@@ -36,7 +36,7 @@ import { verifyRecipientAuthorization } from './recipient-authorization.mjs';
 import { BULK_AUTHORITY_KEYS } from './authority.mjs';
 import { formatPercent, pricingSentence } from './pricing.mjs';
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -801,6 +801,11 @@ async function askLine(
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === 'operator') {
+    const { command } = await import('solsaver-sdk/operator/cli');
+    await command(argv.slice(1));
+    return process.exitCode ?? 0;
+  }
   const { command, options } = parseArgs(argv);
   if (
     command &&
@@ -810,7 +815,7 @@ export async function main(argv = process.argv.slice(2)) {
     throw Error('Unknown command. Use modules, scan, claim or status.');
   if (!command || options.help || command === '--help') {
     console.log(
-      'Usage:\n  node solsaver-cli.cjs modules [--json]\n  node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS [--json | --review | --quote --max-fee-percent 10 --min-net-lamports 1000000]\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes] [--json]\n  node solsaver-cli.cjs status --job <code> [--json]\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nThe RPC URL can also come from SOLSAVER_RPC; only its host is ever printed.\n--json prints one JSON result on stdout and progress on stderr.\nExit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting reconciliation, 4 refused by a security check.\nYour key stays on this computer.',
+      'Usage:\n  node solsaver-cli.cjs operator coverage | fingerprint PUBLIC_ACCOUNT | preview POLICY_PATH | execute POLICY_PATH\n  node solsaver-cli.cjs modules [--json]\n  node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS [--json | --review | --quote --max-fee-percent 10 --min-net-lamports 1000000]\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes] [--json]\n  node solsaver-cli.cjs status --job <code> [--json]\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nThe RPC URL can also come from SOLSAVER_RPC; only its host is ever printed.\n--json prints one JSON result on stdout and progress on stderr.\nExit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting reconciliation, 4 refused by a security check.\nYour key stays on this computer.',
     );
     return EXIT_CODES.done;
   }

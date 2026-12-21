@@ -4,15 +4,23 @@ Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and
 
 [Scan your wallet](https://solsaver.site) · [Developer quickstart](https://solsaver.site/developer) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
 
-## Retired accounts · separate source preview
+## Operator · explicit single-use permissions
 
-The optional companion checks an exact SDK revision before importing it. The single-file CLI 1.2.1 download remains bulk-only. The preview adds one-use grants for retired lookup tables, deploy buffers, inactive stake, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/d9bb49ba6068a7c9703ffe4170ccc666d6823db2/operator/README.md) before connecting a bot. No mainnet qualification yet.
+The CLI 1.3.0 download bundles the SDK 0.12.0 operator. Check all 40 modules offline first.
 
-From this CLI repository on a POSIX host with Node 22+ run
+```sh
+node solsaver-cli.cjs operator coverage
+```
+
+Two modules support recurring cleanup through the SDK. Seven allow one action per explicit grant. The remaining 31 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. The other five paths cover retired lookup tables, deploy buffers, inactive stake, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/3c1f7c13ae455aabdac7f4c07a4332b62f51e327/operator/README.md) before connecting a bot. No mainnet qualification yet.
+
+For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
+
+For the optional source companion, use this CLI repository on a POSIX host with Node 22+ and a pinned SDK checkout
 
 ```sh
 git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
-git -C ../solsaver-sdk checkout --detach d9bb49ba6068a7c9703ffe4170ccc666d6823db2
+git -C ../solsaver-sdk checkout --detach 3c1f7c13ae455aabdac7f4c07a4332b62f51e327
 export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
 npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
 npm test --prefix "$SOLSAVER_SDK_ROOT/operator"

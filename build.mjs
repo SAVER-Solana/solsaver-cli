@@ -4,6 +4,7 @@ import {build} from 'esbuild';
 await build({
   entryPoints: ['cli/solsaver.mjs'],
   bundle: true,
+  alias: {punycode: 'punycode/' },
   format: 'cjs',
   platform: 'node',
   target: 'node20',
@@ -11,3 +12,12 @@ await build({
   minify: false,
   legalComments: 'inline'
 });
+
+// Exercise the exact artifact that will be attested, without RPC or wallet access.
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+const coverage = JSON.parse(execFileSync(process.execPath, [
+  'dist/solsaver-cli.cjs', 'operator', 'coverage',
+], {encoding:'utf8',env:{}}));
+assert.equal(new Set(coverage.map(row=>row.name)).size, 40);
+assert.equal(coverage.filter(row=>row.mode==='manual-or-inventory').length, 31);

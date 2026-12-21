@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.3.0
+
+- Bundle SDK 0.12.0 and its single-use operator. List all 40 modules offline.
+- Support native Pump.fun creator fees and classic SPL Raydium CPMM creator fees with explicit grants, destination verification and separate deposit limits.
+- Keep the five retired-account paths separate from recurring token cleanup. Local tests only for these seven paths.
+
 ## 1.2.1
 
 Recheck signer identity and authorization before signing and sending. Reject mismatched receipt signatures.

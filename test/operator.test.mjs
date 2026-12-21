@@ -15,3 +15,19 @@ test('operator refuses an unpinned source tree before import', (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Operator source changed/);
 });
+test('operator reports bounded coverage offline and refuses missing permissions', () => {
+  const run = (...args) =>
+    spawnSync(process.execPath, ['cli/solsaver.mjs', 'operator', ...args], {
+      encoding: 'utf8',
+      env: {},
+    });
+  const output = run('coverage');
+  assert.equal(output.status, 0, output.stderr);
+  const rows = JSON.parse(output.stdout);
+  assert.equal(rows.length, 40);
+  assert.equal(rows.filter((r) => r.mode === 'manual-or-inventory').length, 31);
+  assert.equal(rows.filter((r) => r.mode === 'bulk').length, 2);
+  for (const kind of ['pump-creator', 'raydium-creator'])
+    assert.ok(rows.some((r) => r.mode === kind));
+  assert.equal(run('execute').status, 1);
+});
