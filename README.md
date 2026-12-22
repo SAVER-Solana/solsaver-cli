@@ -59,7 +59,7 @@ Coverage needs no credentials. For a private quote configure the adapter and env
 - Verify each transaction independently against your chosen Solana RPC, simulate it and sign locally.
 - Resume interrupted recovery jobs and report results as JSON for automation.
 
-Both this CLI and the [SOLSAVER website](https://solsaver.site) can scan and create a bulk job. Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
+This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
 
 Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
 
@@ -152,12 +152,15 @@ npm run build    # writes dist/solsaver-cli.cjs
 
 Before cleanup, pause automated trading if appropriate and check whether your strategies depend on keeping particular empty token accounts open. Have enough SOL for network fees. Bulk recovery does not include a fee advance.
 
-Scan your wallet on [solsaver.site](https://solsaver.site). For a large wallet the results offer a
-one-command claim with a private job code, valid for 48 hours.
+The simplest way is `claim --keypair` (see Quick start): it scans the wallet in the file and quotes
+it, for any number of accounts. Add `--every 6h --min-net-sol 0.01 --yes` to repeat on its own.
+
+To continue a claim started on [solsaver.site](https://solsaver.site): for a large wallet the
+results offer a one-command claim with a private job code, valid for 48 hours.
 
 ```sh
-node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json --dry-run && \
-  node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json
+node solsaver-cli.cjs claim <code> --keypair ~/.config/solana/id.json --dry-run && \
+  node solsaver-cli.cjs claim <code> --keypair ~/.config/solana/id.json
 ```
 
 The page gives you the same as one line for macOS / Linux and one for Windows PowerShell, each of
@@ -177,6 +180,8 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
 | `--yes` | Skip the `CLAIM` prompt |
+| `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
+| `--min-net-sol <SOL>` | Skip a round unless at least this much reaches you after all fees |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
@@ -192,7 +197,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 | 3 | Work still open or awaiting reconciliation: run the same command again later |
 | 4 | Refused by a security check before signing |
 
-`node solsaver-cli.cjs status --job <code>` shows progress. Use `--json` for automation. A timeout can leave a transaction pending. Check status before retrying.
+`node solsaver-cli.cjs status <code>` shows progress. Use `--json` for automation. A timeout can leave a transaction pending. Check status before retrying.
 
 ## Fees
 
