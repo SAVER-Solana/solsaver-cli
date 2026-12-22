@@ -42,7 +42,7 @@ test('all modules use the same deep scan with no signing or private output', asy
       (s) => (result = JSON.parse(s)),
     );
   assert.equal(await run(), 0);
-  assert.equal(result.modules.length, 40);
+  assert.equal(result.modules.length, 41);
   assert.deepEqual(
     result.modules.map((m) => m.name),
     expectedModules,
@@ -165,7 +165,7 @@ test('the plain report says what to do next and stays exact', async (t) => {
     await runScan({ wallet }, { isTTY: false }, (s) => (out += s + '\n')),
     0,
   );
-  assert.match(out, /all 40 sources checked/);
+  assert.match(out, /all 41 sources checked/);
   assert.match(out, /Worth a review/);
   assert.match(out, /https:\/\/solsaver\.site/);
   assert(!out.includes('private-finding'));

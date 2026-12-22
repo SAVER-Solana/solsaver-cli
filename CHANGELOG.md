@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.6.0
+
+- Source 41: vote accounts of retired validators. `scan` finds them. The operator can close one with an explicit `vote-withdraw` grant: it reads the account itself, refuses a validator with credits or votes in the last 15 epochs, and pays the whole balance to the withdraw authority.
+- Bundles SDK 0.15.0. The checks for `claim` are byte-identical to 1.5.0. No mainnet withdrawal has been made with the new path yet.
+
 ## 1.5.0
 
 - `claim --keypair <file> --yes --every 6h --min-net-sol 0.01`: automatic cleanup for bots. Claims whenever the estimate after fees clears the minimum, then waits. Ordinary errors skip a round; a failed security check stops the loop. Signing checks unchanged.

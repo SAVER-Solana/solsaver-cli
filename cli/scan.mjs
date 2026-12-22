@@ -112,6 +112,10 @@ export async function runScan(
     if (review.length || routes.historyRows || routes.nonceRows) {
       output('Worth a review (may or may not pay out):');
       for (const m of review) output('  ' + m.name + '  ' + m.findings);
+      if (review.some((m) => m.name === 'vote-withdraw-authority'))
+        output(
+          '  Retired validator: the withdraw authority can take out the whole vote-account balance at https://solsaver.site (key file: see operator, vote-withdraw).',
+        );
       if (routes.nonceRows) output('  nonce accounts  ' + routes.nonceRows);
       if (routes.historyRows) output('  history rows  ' + routes.historyRows);
     }

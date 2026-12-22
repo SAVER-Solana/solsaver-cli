@@ -24,7 +24,7 @@ test('operator reports bounded coverage offline and refuses missing permissions'
   const output = run('coverage');
   assert.equal(output.status, 0, output.stderr);
   const rows = JSON.parse(output.stdout);
-  assert.equal(rows.length, 40);
+  assert.equal(rows.length, 41);
   assert.equal(rows.filter((r) => r.mode === 'manual-or-inventory').length, 31);
   assert.equal(rows.filter((r) => r.mode === 'bulk').length, 2);
   for (const kind of ['pump-creator', 'raydium-creator'])

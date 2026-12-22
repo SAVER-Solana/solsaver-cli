@@ -28,13 +28,13 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.13.0 operator. Check all 40 modules offline first.
+The CLI download bundles the SDK 0.15.0 operator. Check all 41 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Seven allow one action per explicit grant. The remaining 31 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. The other five paths cover retired lookup tables, deploy buffers, inactive stake, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/3c1f7c13ae455aabdac7f4c07a4332b62f51e327/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Eight allow one action per explicit grant. The remaining 31 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. The other six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/dd81810c855daf022f9235758c4c0667e24edf9b/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -42,7 +42,7 @@ For the optional source companion, use this CLI repository on a POSIX host with 
 
 ```sh
 git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
-git -C ../solsaver-sdk checkout --detach 3c1f7c13ae455aabdac7f4c07a4332b62f51e327
+git -C ../solsaver-sdk checkout --detach dd81810c855daf022f9235758c4c0667e24edf9b
 export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
 npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
 npm test --prefix "$SOLSAVER_SDK_ROOT/operator"
@@ -74,7 +74,7 @@ node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --review
 node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --quote --max-fee-percent 10 --min-net-lamports 1000000
 ```
 
-The shared SDK requests all 40 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
+The shared SDK requests all 41 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
 
 - `inventory` means inspect a holding. `owner-review` means check eligibility with the owner. Neither means a payout is available. Counts can overlap.
 - `--review` prints a private, short-lived link for the owner to review the same report. Use it only in a private terminal without session logging.

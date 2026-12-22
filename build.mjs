@@ -19,5 +19,5 @@ import assert from 'node:assert/strict';
 const coverage = JSON.parse(execFileSync(process.execPath, [
   'dist/solsaver-cli.cjs', 'operator', 'coverage',
 ], {encoding:'utf8',env:{}}));
-assert.equal(new Set(coverage.map(row=>row.name)).size, 40);
+assert.equal(new Set(coverage.map(row=>row.name)).size, 41);
 assert.equal(coverage.filter(row=>row.mode==='manual-or-inventory').length, 31);

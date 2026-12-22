@@ -39,7 +39,7 @@ import { BULK_AUTHORITY_KEYS } from './authority.mjs';
 import { formatPercent, pricingSentence } from './pricing.mjs';
 import { findJob } from './scan.mjs';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -843,7 +843,7 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim it: shows the amount and fee, then asks before signing.
   status <code>               Check a claim you started.
-  modules                     List the 40 sources a full scan checks.
+  modules                     List the 41 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
 
 Common options
