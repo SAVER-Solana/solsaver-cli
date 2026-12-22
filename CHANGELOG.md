@@ -2,6 +2,10 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.5.0
+
+- `claim --keypair <file> --yes --every 6h --min-net-sol 0.01`: automatic cleanup for bots. Claims whenever the estimate after fees clears the minimum, then waits. Ordinary errors skip a round; a failed security check stops the loop. Signing checks unchanged.
+
 ## 1.4.0
 
 - `claim --keypair <file>` claims without a job code: it scans the key's wallet, quotes and then runs the same checked claim. Any number of accounts. The fee cap never goes above 10%.

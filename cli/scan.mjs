@@ -189,10 +189,13 @@ export function friendly(error) {
 
 /**
  * @param {string} wallet
- * @param {{maxFeeBps: number, log: (line: string) => void, sol: (lamports: bigint) => string, sdk?: any}} options
+ * @param {{maxFeeBps: number, minNetLamports?: bigint, log: (line: string) => void, sol: (lamports: bigint) => string, sdk?: any}} options
  * @returns {Promise<string | null>} the private job code, or null when there is nothing to claim
  */
-export async function findJob(wallet, { maxFeeBps, log, sol, sdk }) {
+export async function findJob(
+  wallet,
+  { maxFeeBps, minNetLamports = 1n, log, sol, sdk },
+) {
   const { scan } = sdk ?? (await import('solsaver-sdk'));
   try {
     log('Checking ' + wallet + ' …');
@@ -222,10 +225,14 @@ export async function findJob(wallet, { maxFeeBps, log, sol, sdk }) {
     const job = await report.prepareBulk({
       // The SDK accepts caps up to 10%; a higher --max-fee-percent never raises the rate.
       maxFeeBps: Math.min(maxFeeBps, 1000),
-      minEstimatedNetLamports: 1n,
+      minEstimatedNetLamports: minNetLamports,
     });
     return job.exportClaimCode();
   } catch (error) {
+    if (error?.code === 'BELOW_MINIMUM' && minNetLamports > 1n) {
+      log('Below your --min-net-sol after fees. Nothing was signed.');
+      return null;
+    }
     throw friendly(error);
   }
 }

@@ -106,3 +106,76 @@ test('SDK error codes become plain advice', () => {
   const other = Error('x');
   assert.equal(friendly(other), other);
 });
+
+test('automatic claims need --yes, keep running past ordinary errors and stop on a failed check', async () => {
+  const { autoClaim, intervalMs, lamportsFromSol } =
+    await import('../cli/solsaver.mjs');
+  const { VerifyError } = await import('../cli/verify.mjs');
+  assert.equal(intervalMs('6h'), 21600000);
+  for (const bad of ['5m', '31d', '6', 'h', '1.5h'])
+    assert.throws(() => intervalMs(bad));
+  assert.equal(lamportsFromSol('0.01'), 10000000n);
+  assert.throws(() => lamportsFromSol('0.0000000001'));
+  const io = { log() {}, ask: async () => '', sleep: async () => {} };
+  await assert.rejects(
+    autoClaim({ keypair: 'k', every: '6h' }, { ...io, rounds: 1 }),
+    /--yes/,
+  );
+  await assert.rejects(
+    autoClaim({ keypair: 'k', every: '6h', yes: true, job: code }, io),
+    /--job/,
+  );
+  const seen = [];
+  let n = 0;
+  const run = async (options) => {
+    seen.push(options);
+    if (++n === 1) throw Error('network');
+    return { nothingToClaim: true };
+  };
+  assert.equal(
+    await autoClaim(
+      { keypair: 'k', every: '1h', yes: true },
+      { ...io, run, rounds: 3 },
+    ),
+    0,
+  );
+  assert.equal(seen.length, 3);
+  assert(seen.every((o) => !('every' in o) && o.yes));
+  const refuse = async () => {
+    throw new VerifyError('changed');
+  };
+  await assert.rejects(
+    autoClaim(
+      { keypair: 'k', every: '1h', yes: true },
+      { ...io, run: refuse, rounds: 3 },
+    ),
+    VerifyError,
+  );
+  assert.throws(() => parseArgs(['scan', wallet, '--every', '1h']));
+});
+
+test('a minimum net skips a small round instead of failing', async () => {
+  const sdk = {
+    scan: async () => ({
+      complete: true,
+      bulkInventory: { accounts: 2, grossLamports: 4000000n },
+      prepareBulk: async ({ minEstimatedNetLamports }) => {
+        assert.equal(minEstimatedNetLamports, 10000000n);
+        throw Object.assign(Error('x'), {
+          name: 'SolsaverError',
+          code: 'BELOW_MINIMUM',
+        });
+      },
+    }),
+  };
+  assert.equal(
+    await findJob(wallet, {
+      maxFeeBps: 1000,
+      minNetLamports: 10000000n,
+      log() {},
+      sol: String,
+      sdk,
+    }),
+    null,
+  );
+});

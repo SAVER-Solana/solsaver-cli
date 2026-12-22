@@ -16,6 +16,14 @@ node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
 
 `claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. Run `--help` for every option.
 
+**Bots and market makers:** let it clean up on its own. After one manual claim, run
+
+```sh
+node solsaver-cli.cjs claim --keypair /path/bot.json --yes --every 6h --min-net-sol 0.01
+```
+
+Every 6 hours it scans the wallet and claims when at least 0.01 SOL would reach you after fees. Each round runs the same checks before signing; a failed check stops it instead of retrying. Use a process manager (systemd, pm2, a container) to keep it running.
+
 Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://solsaver.site) instead. Never export a private key or seed phrase to use this tool.
 
 ## Operator · explicit single-use permissions

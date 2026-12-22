@@ -39,7 +39,7 @@ import { BULK_AUTHORITY_KEYS } from './authority.mjs';
 import { formatPercent, pricingSentence } from './pricing.mjs';
 import { findJob } from './scan.mjs';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -99,6 +99,7 @@ export function parseArgs(argv) {
   ]);
   const values = new Set([
     ...(command === 'scan' ? ['wallet', 'min-net-lamports'] : []),
+    ...(command === 'claim' ? ['every', 'min-net-sol'] : []),
     'job',
     'keypair',
     'cluster',
@@ -141,11 +142,30 @@ export function parseArgs(argv) {
     if (name === 'max-fee-percent') feeCapBps(value);
     if (name === 'parallel' && !/^[1-8]$/.test(value))
       throw Error('Use --parallel 1 through 8.');
+    if (name === 'every') intervalMs(value);
+    if (name === 'min-net-sol') lamportsFromSol(value);
     options[name] = value;
   }
   if (options.yes && options['dry-run'])
     throw Error('Do not combine --yes and --dry-run.');
   return { command, options };
+}
+
+/** --every 6h → milliseconds. From 10 minutes to 30 days. */
+export function intervalMs(/** @type {string} */ value) {
+  const m = /^([1-9]\d{0,4})(m|h|d)$/.exec(value);
+  const ms = m
+    ? Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2]]
+    : NaN;
+  if (!(ms >= 600000 && ms <= 30 * 86400000))
+    throw Error('Use --every with 10m to 30d, for example 6h or 1d.');
+  return ms;
+}
+/** --min-net-sol 0.01 → lamports, exactly. */
+export function lamportsFromSol(/** @type {string} */ value) {
+  const m = /^(\d{1,6})(?:\.(\d{1,9}))?$/.exec(value);
+  if (!m) throw Error('Use --min-net-sol with a SOL amount, for example 0.01.');
+  return BigInt(m[1]) * 1000000000n + BigInt((m[2] || '').padEnd(9, '0'));
 }
 
 /** @param {string} base */
@@ -836,6 +856,8 @@ Common options
 More
   claim <code> --keypair <file>    Continue a claim started on solsaver.site.
   claim --parallel <1-8>           Transactions in flight at once (default 4).
+  claim --keypair <file> --yes --every 6h --min-net-sol 0.01
+                                   Bots: claim automatically, again every 6 hours.
   scan <address> --review          A private link to review the finds in a browser.
   scan <address> --quote --max-fee-percent 10 --min-net-lamports 1000000
   --service-wallet, --recipient-authorization    Pin the fee recipient yourself.
@@ -860,6 +882,9 @@ export async function claimWallet(options, { log, ask, sdk, run = claim }) {
   const signer = await loadKeypair(String(options.keypair)),
     job = await findJob(signer.address, {
       maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+      minNetLamports: options['min-net-sol']
+        ? lamportsFromSol(String(options['min-net-sol']))
+        : 1n,
       log,
       sol,
       sdk,
@@ -870,6 +895,57 @@ export async function claimWallet(options, { log, ask, sdk, run = claim }) {
   if (process.stderr.isTTY && !options['dry-run'])
     process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
   return run({ ...options, job, signer }, { log, ask });
+}
+
+/**
+ * Automatic cleanup for a bot's own wallet: claim now, then again every interval, whenever the
+ * estimate clears --min-net-sol. Every round runs the same checked claim; a failed check stops it.
+ * @param {Record<string, any>} options
+ * @param {{log: (line: string) => void, ask: (q: string) => Promise<string>, run?: typeof claimWallet, sleep?: (ms: number) => Promise<void>, rounds?: number}} io
+ */
+export async function autoClaim(
+  options,
+  {
+    log,
+    ask,
+    run = claimWallet,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    rounds = Infinity,
+  },
+) {
+  if (options.job)
+    throw Error('--every claims the keypair wallet; leave out --job.');
+  if (!options.yes || options['dry-run'])
+    throw Error(
+      'Automatic claims sign without asking: add --yes after one manual claim, or run a --dry-run first without --every.',
+    );
+  const every = intervalMs(String(options.every));
+  log(
+    'Automatic claims every ' +
+      options.every +
+      '. Each transaction is still checked and simulated before signing. Stop with Ctrl+C.',
+  );
+  for (let round = 1; round <= rounds; round++) {
+    const { every: _every, ...once } = options;
+    try {
+      const result = await run(once, { log, ask });
+      if (!result?.nothingToClaim) {
+        const code = exitCode(result);
+        log('Round ' + round + ' finished with exit code ' + code + '.');
+      }
+    } catch (error) {
+      // A failed security check is never retried on a timer.
+      if (error instanceof VerifyError) throw error;
+      log(
+        'Round ' + round + ' skipped: ' + /** @type {Error} */ (error).message,
+      );
+    }
+    if (round < rounds) {
+      log('Next check in ' + options.every + '.');
+      await sleep(every);
+    }
+  }
+  return EXIT_CODES.done;
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -924,6 +1000,12 @@ export async function main(argv = process.argv.slice(2)) {
     log = json
       ? (/** @type {string} */ line) => console.error(line)
       : console.log;
+  if (options.every)
+    return autoClaim(options, {
+      log,
+      ask: (question) =>
+        askLine(question, json ? process.stderr : process.stdout),
+    });
   let result;
   if (command === 'status') {
     result = await api(
