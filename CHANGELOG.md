@@ -2,6 +2,13 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.4.0
+
+- `claim --keypair <file>` claims without a job code: it scans the key's wallet, quotes and then runs the same checked claim. Any number of accounts. The fee cap never goes above 10%.
+- `scan <address>`, `claim <code>` and `status <code>` take the value without its flag. `--help`, `-h`, `help`, `--version`, `-v` and `version` work.
+- The scan report says in plain words what is claimable now, what is worth a review and what to run next. `--json` is unchanged.
+- Clear messages for common service errors. Bundles SDK 0.13.0. The signing checks are byte-identical to 1.3.0.
+
 ## 1.3.0
 
 - Bundle SDK 0.12.0 and its single-use operator. List all 40 modules offline.

@@ -4,9 +4,23 @@ Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and
 
 [Scan your wallet](https://solsaver.site) · [Developer quickstart](https://solsaver.site/developer) · [Bulk recovery guide](https://solsaver.site/guides/solana-bulk-claim-cli) · [Download latest release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest) · [Security policy](SECURITY.md)
 
+## Quick start
+
+Node.js 22+ and the verified [GitHub release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest). Your key never leaves this computer.
+
+```sh
+node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS            # free, no key needed
+node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json --dry-run
+node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
+```
+
+`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. Run `--help` for every option.
+
+Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://solsaver.site) instead. Never export a private key or seed phrase to use this tool.
+
 ## Operator · explicit single-use permissions
 
-The CLI 1.3.0 download bundles the SDK 0.12.0 operator. Check all 40 modules offline first.
+The CLI download bundles the SDK 0.13.0 operator. Check all 40 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage

@@ -5,6 +5,8 @@
  * wallet whose key is on this machine. Your key never leaves this computer and is never sent to
  * SOLSAVER. Every transaction is decoded and checked against your own RPC before it is signed.
  *
+ *   node solsaver-cli.cjs scan <address>
+ *   node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
  *   node solsaver-cli.cjs claim --job <code> --keypair ~/.config/solana/id.json
  *   node solsaver-cli.cjs status --job <code>
  *
@@ -35,8 +37,9 @@ import {
 import { verifyRecipientAuthorization } from './recipient-authorization.mjs';
 import { BULK_AUTHORITY_KEYS } from './authority.mjs';
 import { formatPercent, pricingSentence } from './pricing.mjs';
+import { findJob } from './scan.mjs';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -108,11 +111,25 @@ export function parseArgs(argv) {
     'max-fee-percent',
     'poll-ms',
   ]);
+  // The obvious argument may come first without its flag: scan ADDRESS, claim CODE, status CODE.
+  if (command === 'scan' && validAddress(rest[0]))
+    options.wallet = String(rest.shift());
+  else if (
+    ['claim', 'status'].includes(command) &&
+    /^[a-f0-9]{48}$/.test(rest[0] ?? '')
+  )
+    options.job = String(rest.shift());
+  if (command === 'scan' && rest[0] && !rest[0].startsWith('--'))
+    throw Error('That is not a valid Solana address.');
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i],
       name = arg.slice(2);
     if (!arg.startsWith('--') || (!flags.has(name) && !values.has(name)))
-      throw Error('Unknown argument. Use --help for supported options.');
+      throw Error(
+        'Unknown argument: ' +
+          (arg.startsWith('--') ? arg.slice(0, 40) : 'use --option value') +
+          '. Run --help to see the options.',
+      );
     if (Object.hasOwn(options, name)) throw Error('Duplicate option --' + name);
     if (flags.has(name)) {
       options[name] = true;
@@ -565,7 +582,9 @@ export async function claim(
         throw new VerifyError('Local recovery policy refused the batch.');
       const checkApproval = () => {
         if (signer.address !== summary.wallet)
-          throw new VerifyError('Signing wallet changed. Review the job again.');
+          throw new VerifyError(
+            'Signing wallet changed. Review the job again.',
+          );
         if (Date.now() >= authorization.expiresAt)
           throw new VerifyError('The signed recipient authorization expired.');
       };
@@ -613,7 +632,9 @@ export async function claim(
       ) {
         const signature = encodeBase58(signatures[summary.wallet]);
         if (result.signature !== signature)
-          throw new VerifyError('Receipt signature mismatch. Check job status.');
+          throw new VerifyError(
+            'Receipt signature mismatch. Check job status.',
+          );
         if (options.beforeSign) {
           const status = (
             await rpc('getSignatureStatuses', [
@@ -621,10 +642,7 @@ export async function claim(
               { searchTransactionHistory: true },
             ])
           )?.value?.[0];
-          if (
-            status?.confirmationStatus !== 'finalized' ||
-            status.err !== null
-          )
+          if (status?.confirmationStatus !== 'finalized' || status.err !== null)
             throw new VerifyError(
               'Independent finality could not be established.',
             );
@@ -776,7 +794,7 @@ export const EXIT_CODES = Object.freeze({
 });
 /** @param {any} final the job summary from the server */
 export function exitCode(final) {
-  if (final?.dryRun) return EXIT_CODES.done;
+  if (final?.dryRun || final?.nothingToClaim) return EXIT_CODES.done;
   const states = final?.states || {},
     open =
       (states.pending || 0) +
@@ -800,25 +818,85 @@ async function askLine(
   }
 }
 
+const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key never leaves this computer.
+
+  scan <address>              See what a wallet can recover. Free, no key needed.
+  claim --keypair <file>      Claim it: shows the amount and fee, then asks before signing.
+  status <code>               Check a claim you started.
+  modules                     List the 40 sources a full scan checks.
+  operator                    Single-use recovery paths for bots (see the SDK guide).
+
+Common options
+  --dry-run                   Check the first transaction without signing.
+  --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
+  --max-fee-percent <n>       Refuse a higher service rate (default 10).
+  --yes                       Do not ask before signing (needs --keypair).
+  --json                      One JSON result on stdout, progress on stderr.
+
+More
+  claim <code> --keypair <file>    Continue a claim started on solsaver.site.
+  claim --parallel <1-8>           Transactions in flight at once (default 4).
+  scan <address> --review          A private link to review the finds in a browser.
+  scan <address> --quote --max-fee-percent 10 --min-net-lamports 1000000
+  --service-wallet, --recipient-authorization    Pin the fee recipient yourself.
+  --cluster devnet --authority-key <key>         For test labs.
+
+The recipient and highest rate are checked against a signature from the authority key built into
+this client (github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).
+Exit codes: 0 done, 1 error, 2 accounts left, 3 still open, 4 refused by a security check.`;
+
+/**
+ * claim without a job code: scan the keypair's wallet, get a quote, then claim as usual.
+ * @param {Record<string, any>} options
+ * @param {{log: (line: string) => void, ask: (question: string) => Promise<string>, sdk?: any, run?: typeof claim}} io
+ */
+export async function claimWallet(options, { log, ask, sdk, run = claim }) {
+  if (options.api || (options.cluster && options.cluster !== 'mainnet'))
+    throw Error('Pass a --job code together with --api or --cluster.');
+  if (!options.keypair)
+    throw Error(
+      'Pass your wallet keypair file: claim --keypair ~/.config/solana/id.json. Using Phantom or another wallet app? Claim at https://solsaver.site instead.',
+    );
+  const signer = await loadKeypair(String(options.keypair)),
+    job = await findJob(signer.address, {
+      maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+      log,
+      sol,
+      sdk,
+    });
+  if (!job)
+    return { nothingToClaim: true, complete: true, wallet: signer.address };
+  // Private, so only on a terminal: enough to check or continue this claim after an interruption.
+  if (process.stderr.isTTY && !options['dry-run'])
+    process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
+  return run({ ...options, job, signer }, { log, ask });
+}
+
 export async function main(argv = process.argv.slice(2)) {
   if (argv[0] === 'operator') {
     const { command } = await import('solsaver-sdk/operator/cli');
     await command(argv.slice(1));
     return process.exitCode ?? 0;
   }
-  const { command, options } = parseArgs(argv);
-  if (
-    command &&
-    command !== '--help' &&
-    !['claim', 'status', 'scan', 'modules'].includes(command)
-  )
-    throw Error('Unknown command. Use modules, scan, claim or status.');
-  if (!command || options.help || command === '--help') {
-    console.log(
-      'Usage:\n  node solsaver-cli.cjs operator coverage | fingerprint PUBLIC_ACCOUNT | preview POLICY_PATH | execute POLICY_PATH\n  node solsaver-cli.cjs modules [--json]\n  node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS [--json | --review | --quote --max-fee-percent 10 --min-net-lamports 1000000]\n  node solsaver-cli.cjs claim --job <code> --keypair <file> [--dry-run] [--rpc <url>] [--parallel 4] [--max-fee-percent 10] [--yes] [--json]\n  node solsaver-cli.cjs status --job <code> [--json]\n\nThe recipient and maximum rate are checked against a signature from the authority key built into this client (published in github.com/SAVER-Solana/solsaver-cli, cli/authority.mjs).\nOptional: --service-wallet <address> and --recipient-authorization <file> to pin them yourself, --cluster devnet --authority-key <key> for test labs.\nThe RPC URL can also come from SOLSAVER_RPC; only its host is ever printed.\n--json prints one JSON result on stdout and progress on stderr.\nExit codes: 0 done, 1 error, 2 accounts left, 3 work open or awaiting reconciliation, 4 refused by a security check.\nYour key stays on this computer.',
-    );
+  if (['--version', '-v', 'version'].includes(argv[0])) {
+    console.log(VERSION);
     return EXIT_CODES.done;
   }
+  if (
+    !argv.length ||
+    argv.some((a) => a === '--help' || a === '-h') ||
+    argv[0] === 'help'
+  ) {
+    console.log(HELP);
+    return EXIT_CODES.done;
+  }
+  if (!['claim', 'status', 'scan', 'modules'].includes(argv[0]))
+    throw Error(
+      validAddress(argv[0])
+        ? 'Did you mean: scan ' + argv[0]
+        : 'Unknown command. Use scan, claim, status or modules. Run --help to see how.',
+    );
+  const { command, options } = parseArgs(argv);
   if (command === 'modules') {
     if (Object.keys(options).some((k) => k !== 'json'))
       throw Error('Use modules [--json].');
@@ -834,8 +912,14 @@ export async function main(argv = process.argv.slice(2)) {
     const { runScan } = await import('./scan.mjs');
     return runScan(options);
   }
-  if (!/^[a-f0-9]{48}$/.test(String(options.job || '')))
-    throw Error('Pass a valid --job code.');
+  if (
+    options.job
+      ? !/^[a-f0-9]{48}$/.test(String(options.job))
+      : command === 'status'
+  )
+    throw Error(
+      'Pass a valid --job code: 48 characters from solsaver.site or an earlier claim.',
+    );
   const json = options.json === true,
     log = json
       ? (/** @type {string} */ line) => console.error(line)
@@ -847,7 +931,7 @@ export async function main(argv = process.argv.slice(2)) {
     )('/api/bulk/' + options.job);
     if (!json) for (const line of finalReport(result)) console.error(line);
   } else
-    result = await claim(options, {
+    result = await (options.job ? claim : claimWallet)(options, {
       log,
       ask: (question) =>
         askLine(question, json ? process.stderr : process.stdout),

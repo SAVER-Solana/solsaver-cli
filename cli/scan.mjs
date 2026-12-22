@@ -1,5 +1,16 @@
 import { scanFull, expectedModules } from 'solsaver-sdk';
 
+// Exact lamports as SOL, without floating point.
+function amount(lamports) {
+  const n = BigInt(lamports);
+  return (
+    n / 1000000000n +
+    '.' +
+    String(n % 1000000000n)
+      .padStart(9, '0')
+      .replace(/0{1,3}$/, '')
+  );
+}
 export async function runScan(
   options,
   terminal = process.stderr,
@@ -21,7 +32,7 @@ export async function runScan(
     throw Error(
       'Scan accepts a public --wallet address only. Never supply a keypair.',
     );
-  if (!options.wallet) throw Error('Pass --wallet PUBLIC_ADDRESS.');
+  if (!options.wallet) throw Error('Pass a public address: scan <address>.');
   if ((options.review || options.quote) && (!terminal.isTTY || options.json))
     throw Error(
       'Review links and job codes require a private terminal without --json.',
@@ -41,23 +52,28 @@ export async function runScan(
     throw Error('Fee and minimum options require --quote.');
   const interactive = terminal.isTTY && !options.json;
   let progress = '';
-  const result = await scanFull(options.wallet, {
-    integrationKey: process.env.SOLSAVER_INTEGRATION_KEY || undefined,
-    ...(interactive
-      ? {
-          onHumanCheck: ({ url }) =>
-            terminal.write(
-              'Open privately and select Start deeper scan: ' + url + '\n',
-            ),
-          onProgress: ({ modulesFinished }) => {
-            const next = modulesFinished + '/' + expectedModules.length;
-            if (progress !== next)
-              terminal.write('Modules finished: ' + next + '\n');
-            progress = next;
-          },
-        }
-      : {}),
-  });
+  let result;
+  try {
+    result = await scanFull(options.wallet, {
+      integrationKey: process.env.SOLSAVER_INTEGRATION_KEY || undefined,
+      ...(interactive
+        ? {
+            onHumanCheck: ({ url }) =>
+              terminal.write(
+                'Open privately and select Start deeper scan: ' + url + '\n',
+              ),
+            onProgress: ({ modulesFinished }) => {
+              const next = modulesFinished + '/' + expectedModules.length;
+              if (progress !== next)
+                terminal.write('Modules finished: ' + next + '\n');
+              progress = next;
+            },
+          }
+        : {}),
+    });
+  } catch (error) {
+    throw friendly(error);
+  }
   const routes = result.routes;
   const summary = {
     ...routes,
@@ -65,28 +81,54 @@ export async function runScan(
     exitCode: routes.complete ? 0 : 2,
   };
   if (options.json) output(JSON.stringify(summary));
-  else {
+  else if (!routes.complete) {
+    const missing = routes.modules.filter((m) => m.status !== 'complete');
+    output('Incomplete scan. Do not act on this report.');
     output(
-      routes.complete
-        ? 'Full scan complete'
-        : 'Incomplete scan. Do not act on this report.',
+      'Not finished: ' +
+        (missing.length
+          ? missing.map((m) => m.name).join(', ')
+          : 'history or account check') +
+        '. Run the same command again.',
     );
-    for (const m of routes.modules)
-      output([m.name, m.status, m.findings, m.route].join('  '));
+  } else {
+    const { bulkCandidateAccounts: accounts, bulkGrossLamports: gross } =
+      summary.bulk;
     output(
-      'History rows: ' +
-        routes.historyRows +
-        ' | Nonces: ' +
-        routes.nonceRows +
-        ' | Bulk candidates: ' +
-        summary.bulk.bulkCandidateAccounts +
-        ' | Bulk gross before fees: ' +
-        summary.bulk.bulkGrossLamports +
-        ' lamports',
+      'Full scan complete: all ' + routes.modules.length + ' sources checked.',
     );
+    output('');
     output(
-      'Rows can overlap. Only eligible empty accounts and excess rent qualify for bulk recovery.',
+      accounts
+        ? 'Claimable now: about ' +
+            amount(gross) +
+            ' SOL before fees, in ' +
+            accounts +
+            (accounts === 1 ? ' token account.' : ' token accounts.')
+        : 'No empty token accounts or excess rent to claim.',
     );
+    const review = routes.modules.filter((m) => m.route === 'owner-review'),
+      inventory = routes.modules.filter((m) => m.route === 'inventory');
+    if (review.length || routes.historyRows || routes.nonceRows) {
+      output('Worth a review (may or may not pay out):');
+      for (const m of review) output('  ' + m.name + '  ' + m.findings);
+      if (routes.nonceRows) output('  nonce accounts  ' + routes.nonceRows);
+      if (routes.historyRows) output('  history rows  ' + routes.historyRows);
+    }
+    if (inventory.length)
+      output(
+        'Holdings, nothing to claim: ' +
+          inventory.map((m) => m.name + ' ' + m.findings).join(', '),
+      );
+    output('');
+    if (accounts)
+      output(
+        'Claim with the wallet file on this computer:  claim --keypair <file>',
+      );
+    if (accounts || review.length || routes.nonceRows || routes.historyRows)
+      output(
+        'Or review and claim with a wallet app:        https://solsaver.site',
+      );
   }
   if (!routes.complete) return 2;
   if (options.review) {
@@ -105,4 +147,85 @@ export async function runScan(
     );
   }
   return 0;
+}
+
+/*
+ * One-command claim: finds what the wallet can claim, asks SOLSAVER for a quote and returns the job
+ * code. It never signs. The claim that follows checks every transaction exactly as with --job.
+ */
+/** What to tell a person for each SDK error code. Unknown codes keep the SDK's own message. */
+const MESSAGES = {
+  BULK_NOT_AVAILABLE:
+    'Command-line claims are closed right now. Nothing was signed. Claim in your browser at https://solsaver.site or try again later.',
+  BULK_PAUSED:
+    'Command-line claims are paused right now. Nothing was signed. Run the same command again later.',
+  BULK_LIMIT:
+    'Other claims for this wallet are still running. Wait for them to finish, then run the same command again.',
+  BELOW_BULK_THRESHOLD:
+    'This wallet has too few accounts for a command-line claim. Claim in your browser at https://solsaver.site.',
+  FEE_LIMIT:
+    'The service rate is above your --max-fee-percent. Nothing was signed.',
+  BELOW_MINIMUM:
+    'What this wallet can claim is less than the network fees to claim it. Nothing was signed.',
+  RATE_LIMITED:
+    'Too many requests. Wait a minute, then run the same command again.',
+  SCAN_BUDGET:
+    'Scanning is at capacity for today and opens again at 00:00 UTC.',
+  SCAN_FAILED: 'The scan did not finish. Run the same command again.',
+  NETWORK_ERROR: 'solsaver.site could not be reached. Check your connection.',
+  INVALID_ADDRESS: 'That is not a valid Solana address.',
+  TURNSTILE_REQUIRED:
+    'A full scan needs a one-time browser check. Run this in a normal terminal without --json, or scan at https://solsaver.site.',
+};
+/** @param {any} error */
+export function friendly(error) {
+  const text = MESSAGES[/** @type {keyof typeof MESSAGES} */ (error?.code)];
+  if (error?.name === 'SolsaverError' && text)
+    return Object.assign(Error(text), { code: error.code });
+  if (error?.name === 'TimeoutError')
+    return Error('The scan took too long. Run the same command again.');
+  return error;
+}
+
+/**
+ * @param {string} wallet
+ * @param {{maxFeeBps: number, log: (line: string) => void, sol: (lamports: bigint) => string, sdk?: any}} options
+ * @returns {Promise<string | null>} the private job code, or null when there is nothing to claim
+ */
+export async function findJob(wallet, { maxFeeBps, log, sol, sdk }) {
+  const { scan } = sdk ?? (await import('solsaver-sdk'));
+  try {
+    log('Checking ' + wallet + ' …');
+    const report = await scan(wallet, {
+      integrationKey: process.env.SOLSAVER_INTEGRATION_KEY || undefined,
+      timeoutMs: 180000,
+    });
+    if (!report.complete)
+      throw Error(
+        'The account check was incomplete, so nothing was started. Run the same command again.',
+      );
+    const found = report.bulkInventory;
+    if (!found.accounts) {
+      log(
+        'Nothing to claim from the command line: no empty token accounts or excess rent. Other finds (nonce accounts, creator fees, stake and more) are reviewed at https://solsaver.site.',
+      );
+      return null;
+    }
+    log(
+      'Found ' +
+        found.accounts +
+        (found.accounts === 1 ? ' account' : ' accounts') +
+        ' holding about ' +
+        sol(found.grossLamports) +
+        '.',
+    );
+    const job = await report.prepareBulk({
+      // The SDK accepts caps up to 10%; a higher --max-fee-percent never raises the rate.
+      maxFeeBps: Math.min(maxFeeBps, 1000),
+      minEstimatedNetLamports: 1n,
+    });
+    return job.exportClaimCode();
+  } catch (error) {
+    throw friendly(error);
+  }
 }

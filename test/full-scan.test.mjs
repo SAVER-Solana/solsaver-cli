@@ -158,3 +158,15 @@ test('explicit quote returns only a private code and never requests a signature'
   assert(out.includes('1740852'));
   assert(!calls.some((u) => u.endsWith('/submit')));
 });
+test('the plain report says what to do next and stays exact', async (t) => {
+  fixture(t);
+  let out = '';
+  assert.equal(
+    await runScan({ wallet }, { isTTY: false }, (s) => (out += s + '\n')),
+    0,
+  );
+  assert.match(out, /all 40 sources checked/);
+  assert.match(out, /Worth a review/);
+  assert.match(out, /https:\/\/solsaver\.site/);
+  assert(!out.includes('private-finding'));
+});
