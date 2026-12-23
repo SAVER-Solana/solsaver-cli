@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.7.0
+
+- `claim --keypair <file>` tells you when the wallet also has stake it can withdraw: deactivated and never taken out, or SOL above an active delegation. The command itself still claims token accounts only; withdraw the stake with a wallet app at https://solsaver.site.
+- Bundles SDK 0.16.0. The checks for `claim` are byte-identical to 1.6.0.
+
 ## 1.6.0
 
 - Source 41: vote accounts of retired validators. `scan` finds them. The operator can close one with an explicit `vote-withdraw` grant: it reads the account itself, refuses a validator with credits or votes in the last 15 epochs, and pays the whole balance to the withdraw authority.

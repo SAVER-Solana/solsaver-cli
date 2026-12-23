@@ -17,39 +17,33 @@
  * --parallel <1-8> (default 4), --max-fee-percent <n> (default 10), --yes (skip the confirmation),
  * --dry-run (check the first batch without signing).
  */
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { createInterface } from 'node:readline/promises';
-import { setTimeout as delay } from 'node:timers/promises';
-import {
-  createKeyPairSignerFromBytes,
-  getTransactionDecoder,
-  getTransactionEncoder,
-} from '@solana/kit';
+import {readFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {createInterface} from 'node:readline/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createKeyPairSignerFromBytes, getTransactionDecoder, getTransactionEncoder} from '@solana/kit';
 import {
   decodePlan,
   encodeBase58,
   verifyAgainstChain,
   verifySimulation,
   validAddress,
-  VerifyError,
+  VerifyError
 } from './verify.mjs';
-import { verifyRecipientAuthorization } from './recipient-authorization.mjs';
-import { BULK_AUTHORITY_KEYS } from './authority.mjs';
-import { formatPercent, pricingSentence } from './pricing.mjs';
-import { findJob } from './scan.mjs';
+import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
+import {BULK_AUTHORITY_KEYS} from './authority.mjs';
+import {formatPercent, pricingSentence} from './pricing.mjs';
+import {findJob} from './scan.mjs';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
-  devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+  devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 };
 // Keep at least six decimals and preserve single lamports in quotes and receipts.
 function sol(/** @type {number | bigint} */ lamports) {
   if (typeof lamports !== 'bigint' && !Number.isSafeInteger(lamports))
-    throw new VerifyError(
-      'Invalid SOL amount. Check the receipt before continuing.',
-    );
+    throw new VerifyError('Invalid SOL amount. Check the receipt before continuing.');
   const n = BigInt(lamports),
     abs = n < 0n ? -n : n;
   const decimals = String(abs % 1000000000n)
@@ -69,17 +63,14 @@ export function rpcHost(url) {
     return 'your RPC';
   }
 }
-const sleep = (
-  /** @type {number} */ ms,
-  /** @type {AbortSignal | undefined} */ signal = undefined,
-) => delay(ms, undefined, { signal });
+const sleep = (/** @type {number} */ ms, /** @type {AbortSignal | undefined} */ signal = undefined) =>
+  delay(ms, undefined, {signal});
 
 // Refuse unrepresentable caps. Rounding up would permit a fee above the requested ceiling.
 /** @param {string | number} input */
 export function feeCapBps(input) {
   const value = String(input);
-  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value))
-    throw Error('Use a fee cap with at most two decimal places.');
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value)) throw Error('Use a fee cap with at most two decimal places.');
   const [whole, part = ''] = value.split('.');
   const bps = Number(whole) * 100 + Number(part.padEnd(2, '0'));
   if (bps > 10000) throw Error('Invalid maximum fee percentage.');
@@ -95,7 +86,7 @@ export function parseArgs(argv) {
     'yes',
     'dry-run',
     'help',
-    'json',
+    'json'
   ]);
   const values = new Set([
     ...(command === 'scan' ? ['wallet', 'min-net-lamports'] : []),
@@ -110,15 +101,11 @@ export function parseArgs(argv) {
     'rpc',
     'parallel',
     'max-fee-percent',
-    'poll-ms',
+    'poll-ms'
   ]);
   // The obvious argument may come first without its flag: scan ADDRESS, claim CODE, status CODE.
-  if (command === 'scan' && validAddress(rest[0]))
-    options.wallet = String(rest.shift());
-  else if (
-    ['claim', 'status'].includes(command) &&
-    /^[a-f0-9]{48}$/.test(rest[0] ?? '')
-  )
+  if (command === 'scan' && validAddress(rest[0])) options.wallet = String(rest.shift());
+  else if (['claim', 'status'].includes(command) && /^[a-f0-9]{48}$/.test(rest[0] ?? ''))
     options.job = String(rest.shift());
   if (command === 'scan' && rest[0] && !rest[0].startsWith('--'))
     throw Error('That is not a valid Solana address.');
@@ -129,7 +116,7 @@ export function parseArgs(argv) {
       throw Error(
         'Unknown argument: ' +
           (arg.startsWith('--') ? arg.slice(0, 40) : 'use --option value') +
-          '. Run --help to see the options.',
+          '. Run --help to see the options.'
       );
     if (Object.hasOwn(options, name)) throw Error('Duplicate option --' + name);
     if (flags.has(name)) {
@@ -137,26 +124,21 @@ export function parseArgs(argv) {
       continue;
     }
     const value = rest[++i];
-    if (!value?.trim() || value.startsWith('--'))
-      throw Error('Missing value for --' + name);
+    if (!value?.trim() || value.startsWith('--')) throw Error('Missing value for --' + name);
     if (name === 'max-fee-percent') feeCapBps(value);
-    if (name === 'parallel' && !/^[1-8]$/.test(value))
-      throw Error('Use --parallel 1 through 8.');
+    if (name === 'parallel' && !/^[1-8]$/.test(value)) throw Error('Use --parallel 1 through 8.');
     if (name === 'every') intervalMs(value);
     if (name === 'min-net-sol') lamportsFromSol(value);
     options[name] = value;
   }
-  if (options.yes && options['dry-run'])
-    throw Error('Do not combine --yes and --dry-run.');
-  return { command, options };
+  if (options.yes && options['dry-run']) throw Error('Do not combine --yes and --dry-run.');
+  return {command, options};
 }
 
 /** --every 6h → milliseconds. From 10 minutes to 30 days. */
 export function intervalMs(/** @type {string} */ value) {
   const m = /^([1-9]\d{0,4})(m|h|d)$/.exec(value);
-  const ms = m
-    ? Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2]]
-    : NaN;
+  const ms = m ? Number(m[1]) * {m: 60000, h: 3600000, d: 86400000}[m[2]] : NaN;
   if (!(ms >= 600000 && ms <= 30 * 86400000))
     throw Error('Use --every with 10m to 30d, for example 6h or 1d.');
   return ms;
@@ -169,11 +151,7 @@ export function lamportsFromSol(/** @type {string} */ value) {
 }
 
 /** @param {string} base */
-function api(
-  base,
-  fetcher = fetch,
-  /** @type {AbortSignal | undefined} */ signal = undefined,
-) {
+function api(base, fetcher = fetch, /** @type {AbortSignal | undefined} */ signal = undefined) {
   return async (/** @type {string} */ route, /** @type {any} */ body) => {
     for (let attempt = 0; ; attempt++) {
       let response;
@@ -183,10 +161,10 @@ function api(
           method: body === undefined ? 'GET' : 'POST',
           headers: {
             'content-type': 'application/json',
-            'user-agent': 'solsaver-cli/' + VERSION,
+            'user-agent': 'solsaver-cli/' + VERSION
           },
           signal: requestSignal(signal),
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(body === undefined ? {} : {body: JSON.stringify(body)})
         });
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -196,41 +174,30 @@ function api(
       }
       const data = await response.json().catch(() => ({}));
       // The server caps bulk work so website scans stay fast: wait briefly and ask again.
-      if (
-        response.status === 429 &&
-        data.code === 'BULK_BUSY' &&
-        attempt < 2000
-      ) {
+      if (response.status === 429 && data.code === 'BULK_BUSY' && attempt < 2000) {
         await sleep(250 + Math.floor(Math.random() * 250), signal);
         continue;
       }
       if (response.status === 429 || response.status >= 500) {
         if (attempt >= 6)
           throw Object.assign(Error(data.error || 'Service busy.'), {
-            status: response.status,
+            status: response.status
           });
         await sleep(1500 * 2 ** Math.min(attempt, 4), signal);
         continue;
       }
       if (!response.ok)
-        throw Object.assign(
-          Error(data.error || 'Request failed (' + response.status + ').'),
-          {
-            status: response.status,
-            code: data.code,
-          },
-        );
+        throw Object.assign(Error(data.error || 'Request failed (' + response.status + ').'), {
+          status: response.status,
+          code: data.code
+        });
       return data;
     }
   };
 }
 
 /** @param {string} url */
-function jsonRpc(
-  url,
-  fetcher = fetch,
-  /** @type {AbortSignal | undefined} */ signal = undefined,
-) {
+function jsonRpc(url, fetcher = fetch, /** @type {AbortSignal | undefined} */ signal = undefined) {
   let id = 0;
   return async (/** @type {string} */ method, /** @type {any[]} */ params) => {
     for (let attempt = 0; ; attempt++) {
@@ -238,16 +205,16 @@ function jsonRpc(
         const response = await fetcher(url, {
           redirect: 'error',
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: {'content-type': 'application/json'},
           signal: requestSignal(signal),
-          body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+          body: JSON.stringify({jsonrpc: '2.0', id: ++id, method, params})
         });
         if (response.status === 429 || response.status >= 500)
           throw Error('RPC busy (' + response.status + ').');
         const data = await response.json();
         if (data.error)
           throw Object.assign(Error(data.error.message || 'RPC error.'), {
-            rpc: true,
+            rpc: true
           });
         return data.result;
       } catch (error) {
@@ -262,8 +229,7 @@ function jsonRpc(
 /** @param {string} file */
 // Every failure reading or parsing the keypair file gives the same fixed message: Node's own errors
 // (a JSON syntax error, for one) can quote part of the file, and the file is the private key.
-const KEYPAIR_ERROR =
-  'Invalid keypair file. Expected a valid Solana CLI keypair. No transaction was signed.';
+const KEYPAIR_ERROR = 'Invalid keypair file. Expected a valid Solana CLI keypair. No transaction was signed.';
 export async function loadKeypair(file) {
   const path = file.startsWith('~/') ? homedir() + file.slice(1) : file;
   let bytes;
@@ -272,19 +238,15 @@ export async function loadKeypair(file) {
   } catch (error) {
     // A missing or unreadable file names only the path the user typed, never the contents.
     if (error?.code === 'ENOENT')
-      throw Error(
-        'Keypair file not found: ' + file + '. No transaction was signed.',
-      );
+      throw Error('Keypair file not found: ' + file + '. No transaction was signed.');
     if (error?.code === 'EACCES')
-      throw Error(
-        'Keypair file cannot be read: ' + file + '. No transaction was signed.',
-      );
+      throw Error('Keypair file cannot be read: ' + file + '. No transaction was signed.');
     throw Error(KEYPAIR_ERROR);
   }
   if (
     !Array.isArray(bytes) ||
     bytes.length !== 64 ||
-    bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
+    bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)
   )
     throw Error(KEYPAIR_ERROR);
   try {
@@ -307,34 +269,24 @@ export function feeLines(summary) {
     bps = summary.serviceFeeBps,
     network = (Number(summary.batches) || 0) * BASE_FEE_LAMPORTS,
     // The network fee is paid first in each transaction; the service share is taken from the rest.
-    service = Number(
-      (BigInt(Math.max(0, gross - network)) * BigInt(bps)) / 10000n,
-    ),
+    service = Number((BigInt(Math.max(0, gross - network)) * BigInt(bps)) / 10000n),
     pricing = summary.pricing,
     lines = [];
-  if (
-    pricing &&
-    Number.isSafeInteger(pricing.stepLamports) &&
-    Number.isSafeInteger(pricing.aboveBps)
-  )
-    lines.push(
-      'Pricing:       ' + pricingSentence(summary.standardFeeBps, pricing),
-    );
+  if (pricing && Number.isSafeInteger(pricing.stepLamports) && Number.isSafeInteger(pricing.aboveBps))
+    lines.push('Pricing:       ' + pricingSentence(summary.standardFeeBps, pricing));
   lines.push(
     'Service fee:   about ' +
       sol(service) +
       ' (' +
       formatPercent(bps) +
-      (bps < summary.standardFeeBps
-        ? ' overall, standard ' + formatPercent(summary.standardFeeBps)
-        : '') +
+      (bps < summary.standardFeeBps ? ' overall, standard ' + formatPercent(summary.standardFeeBps) : '') +
       '), taken inside each transaction',
     'Network fees:  about ' +
       sol(network) +
       ' (' +
       BASE_FEE_LAMPORTS +
       ' lamports per transaction, plus any priority fee)',
-    'You receive:   about ' + sol(Math.max(0, gross - network - service)),
+    'You receive:   about ' + sol(Math.max(0, gross - network - service))
   );
   return lines;
 }
@@ -344,43 +296,27 @@ export function feeLines(summary) {
  */
 export async function claim(
   options,
-  {
-    fetcher = fetch,
-    log = console.log,
-    ask = askLine,
-    authorityKeys = BULK_AUTHORITY_KEYS,
-  } = {},
+  {fetcher = fetch, log = console.log, ask = askLine, authorityKeys = BULK_AUTHORITY_KEYS} = {}
 ) {
   const job = String(options.job || '');
-  if (!/^[a-f0-9]{48}$/.test(job))
-    throw Error('Pass the bulk claim code from the SOLSAVER page with --job.');
-  if (!options.keypair)
-    throw Error('Pass your wallet keypair file with --keypair.');
+  if (!/^[a-f0-9]{48}$/.test(job)) throw Error('Pass the bulk claim code from the SOLSAVER page with --job.');
+  if (!options.keypair) throw Error('Pass your wallet keypair file with --keypair.');
   const cluster = String(options.cluster || 'mainnet');
-  if (!Object.hasOwn(GENESIS, cluster))
-    throw Error('Use --cluster mainnet or devnet.');
+  if (!Object.hasOwn(GENESIS, cluster)) throw Error('Use --cluster mainnet or devnet.');
   // The authority key is compiled into this client from the public repository. A key passed on
   // the command line may only repeat it, or stand in where none is published (Devnet labs).
-  const pinned =
-      authorityKeys[/** @type {'mainnet' | 'devnet'} */ (cluster)] || '',
+  const pinned = authorityKeys[/** @type {'mainnet' | 'devnet'} */ (cluster)] || '',
     authorityKey = String(options['authority-key'] || pinned);
   if (!validAddress(authorityKey))
     throw Error(
       'No bulk authority key is published for ' +
         cluster +
-        '. Pass an independently verified key with --authority-key.',
+        '. Pass an independently verified key with --authority-key.'
     );
   if (pinned && authorityKey !== pinned)
-    throw new VerifyError(
-      '--authority-key does not match the key published with this client.',
-    );
-  if (
-    options['service-wallet'] !== undefined &&
-    !validAddress(String(options['service-wallet']))
-  )
-    throw Error(
-      'Pass the independently verified recipient with --service-wallet.',
-    );
+    throw new VerifyError('--authority-key does not match the key published with this client.');
+  if (options['service-wallet'] !== undefined && !validAddress(String(options['service-wallet'])))
+    throw Error('Pass the independently verified recipient with --service-wallet.');
   const cancellation = new AbortController(),
     base = String(options.api || 'https://solsaver.site').replace(/\/$/, ''),
     call = api(base, fetcher, cancellation.signal);
@@ -389,41 +325,26 @@ export async function claim(
   const authorizationBytes = options['recipient-authorization']
     ? await readFile(String(options['recipient-authorization']))
     : Buffer.from(
-        String(
-          (await call('/api/bulk-authorization?cluster=' + cluster))
-            ?.authorization ?? '',
-        ),
-        'utf8',
+        String((await call('/api/bulk-authorization?cluster=' + cluster))?.authorization ?? ''),
+        'utf8'
       );
   let authorization;
   try {
-    authorization = verifyRecipientAuthorization(
-      authorizationBytes,
-      authorityKey,
-      { cluster },
-    );
+    authorization = verifyRecipientAuthorization(authorizationBytes, authorityKey, {cluster});
   } catch (error) {
     throw new VerifyError(/** @type {Error} */ (error).message);
   }
-  const serviceWallet = String(
-    options['service-wallet'] || authorization.serviceWallet,
-  );
+  const serviceWallet = String(options['service-wallet'] || authorization.serviceWallet);
   if (authorization.serviceWallet !== serviceWallet)
-    throw new VerifyError(
-      'The service wallet does not match the signed recipient authorization.',
-    );
+    throw new VerifyError('The service wallet does not match the signed recipient authorization.');
   // An RPC URL often carries an API key: it can come from SOLSAVER_RPC, and only its host is shown.
   const rpcUrl = String(
     options.rpc ||
       (typeof process !== 'undefined' ? process.env.SOLSAVER_RPC : '') ||
-      (cluster === 'devnet'
-        ? 'https://api.devnet.solana.com'
-        : 'https://api.mainnet-beta.solana.com'),
+      (cluster === 'devnet' ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
   );
   const rpc = jsonRpc(rpcUrl, fetcher, cancellation.signal),
-    parallel = options['dry-run']
-      ? 1
-      : Math.max(1, Math.min(8, Number(options.parallel || 4))),
+    parallel = options['dry-run'] ? 1 : Math.max(1, Math.min(8, Number(options.parallel || 4))),
     maxBps = feeCapBps(options['max-fee-percent'] ?? 10),
     pollMs = Math.max(10, Number(options['poll-ms'] ?? 2000));
   if (!Number.isSafeInteger(maxBps) || maxBps < 0 || maxBps > 10000)
@@ -435,34 +356,19 @@ export async function claim(
   const signer = options.signer || (await loadKeypair(String(options.keypair)));
   const summary = await call('/api/bulk/' + job);
   if (summary.wallet !== signer.address)
-    throw Error(
-      'This keypair is ' +
-        signer.address +
-        ', but the bulk claim is for ' +
-        summary.wallet +
-        '.',
-    );
-  if (
-    summary.serviceWallet !== serviceWallet ||
-    serviceWallet === signer.address
-  )
-    throw new VerifyError(
-      'The service wallet does not match the independently verified recipient.',
-    );
+    throw Error('This keypair is ' + signer.address + ', but the bulk claim is for ' + summary.wallet + '.');
+  if (summary.serviceWallet !== serviceWallet || serviceWallet === signer.address)
+    throw new VerifyError('The service wallet does not match the independently verified recipient.');
   if (
     !Number.isSafeInteger(summary.serviceFeeBps) ||
     summary.serviceFeeBps < 0 ||
     summary.serviceFeeBps > maxBps
   )
     throw new VerifyError(
-      'Service rate ' +
-        summary.serviceFeeBps / 100 +
-        '% is above your --max-fee-percent.',
+      'Service rate ' + summary.serviceFeeBps / 100 + '% is above your --max-fee-percent.'
     );
   if (summary.serviceFeeBps > authorization.maxFeeBps)
-    throw new VerifyError(
-      'Service rate exceeds the signed recipient authorization.',
-    );
+    throw new VerifyError('Service rate exceeds the signed recipient authorization.');
   log('SOLSAVER bulk claim ' + VERSION);
   log('Wallet:        ' + summary.wallet);
   log(
@@ -472,7 +378,7 @@ export async function claim(
       summary.estimate.close +
       ' to close, ' +
       summary.estimate.excess +
-      ' with excess rent)',
+      ' with excess rent)'
   );
   log('Found:         about ' + sol(summary.estimate.grossLamports));
   for (const line of feeLines(summary)) log(line);
@@ -483,7 +389,7 @@ export async function claim(
       parallel +
       ' at a time. Each is checked against ' +
       rpcHost(rpcUrl) +
-      ' before signing.',
+      ' before signing.'
   );
   log('Service wallet: ' + serviceWallet);
   if (summary.complete) {
@@ -492,23 +398,20 @@ export async function claim(
   }
   if (summary.expired)
     throw Error(
-      'This job expired. Check its status and reconcile any pending submissions before creating a new job.',
+      'This job expired. Check its status and reconcile any pending submissions before creating a new job.'
     );
   if (summary.states?.blocked)
-    throw new VerifyError(
-      'This job has a financial discrepancy. Operator review is required.',
-    );
+    throw new VerifyError('This job has a financial discrepancy. Operator review is required.');
   if (!options.yes && !options['dry-run']) {
     const answer = await ask('Type CLAIM to start: ');
-    if (answer.trim() !== 'CLAIM')
-      throw Error('Cancelled. Nothing was signed.');
+    if (answer.trim() !== 'CLAIM') throw Error('Cancelled. Nothing was signed.');
   }
   const totals = {
       transactions: 0,
       accounts: 0,
       net: 0n,
       service: 0n,
-      failed: 0,
+      failed: 0
     },
     rentCache = new Map();
   let verifiedPreview = false,
@@ -522,19 +425,14 @@ export async function claim(
         next = await call('/api/bulk/' + job + '/next', {});
       } catch (error) {
         if (++errors >= 10) throw error;
-        log(
-          '  Preparing failed, retrying: ' +
-            /** @type {Error} */ (error).message,
-        );
+        log('  Preparing failed, retrying: ' + /** @type {Error} */ (error).message);
         await sleep(3000, cancellation.signal);
         continue;
       }
       if (next.done) return;
       if (next.waiting) {
         if (++waits > 120)
-          throw Error(
-            'Bulk submissions are still pending. Resume after checking their receipts.',
-          );
+          throw Error('Bulk submissions are still pending. Resume after checking their receipts.');
         await sleep(pollMs, cancellation.signal);
         continue;
       }
@@ -545,13 +443,13 @@ export async function claim(
         operator: signer.address,
         serviceWallet,
         kind: plan.kind,
-        accounts: plan.accounts,
+        accounts: plan.accounts
       });
       const checked = await verifyAgainstChain(
         decoded,
-        { operator: signer.address, serviceFeeBps: summary.serviceFeeBps },
+        {operator: signer.address, serviceFeeBps: summary.serviceFeeBps},
         rpc,
-        rentCache,
+        rentCache
       );
       const simulation = await verifySimulation(
         wire,
@@ -560,14 +458,12 @@ export async function claim(
         {
           operator: signer.address,
           serviceWallet,
-          serviceFeeBps: summary.serviceFeeBps,
+          serviceFeeBps: summary.serviceFeeBps
         },
-        rpc,
+        rpc
       );
       if (Date.now() >= authorization.expiresAt)
-        throw new VerifyError(
-          'The signed recipient authorization has expired.',
-        );
+        throw new VerifyError('The signed recipient authorization has expired.');
       if (stop) return;
       if (options['dry-run']) {
         await call('/api/bulk/' + job + '/plans/' + plan.id + '/status');
@@ -580,7 +476,7 @@ export async function claim(
             sol(checked.grossLamports) +
             ', service ' +
             sol(checked.serviceLamports) +
-            '). Nothing signed.',
+            '). Nothing signed.'
         );
         verifiedPreview = true;
         stop = true;
@@ -595,16 +491,14 @@ export async function claim(
             kind: plan.kind,
             grossLamports: checked.grossLamports,
             serviceLamports: checked.serviceLamports,
-            networkFeeLamports: simulation.networkFeeLamports,
-          }),
+            networkFeeLamports: simulation.networkFeeLamports
+          })
         )) !== true
       )
         throw new VerifyError('Local recovery policy refused the batch.');
       const checkApproval = () => {
         if (signer.address !== summary.wallet)
-          throw new VerifyError(
-            'Signing wallet changed. Review the job again.',
-          );
+          throw new VerifyError('Signing wallet changed. Review the job again.');
         if (Date.now() >= authorization.expiresAt)
           throw new VerifyError('The signed recipient authorization expired.');
       };
@@ -612,29 +506,25 @@ export async function claim(
       checkApproval();
       const tx = getTransactionDecoder().decode(wire),
         [signatures] = await signer.signTransactions([tx]),
-        signed = Buffer.from(
-          getTransactionEncoder().encode({ ...tx, signatures }),
-        ).toString('base64');
+        signed = Buffer.from(getTransactionEncoder().encode({...tx, signatures})).toString('base64');
       if (stop) return;
       if (Date.now() >= authorization.expiresAt)
-        throw new VerifyError(
-          'The signed recipient authorization expired before submission.',
-        );
+        throw new VerifyError('The signed recipient authorization expired before submission.');
       if (
         options.beforeSubmit &&
         (await options.beforeSubmit(
           Object.freeze({
             signature: encodeBase58(signatures[signer.address]),
             accounts: Object.freeze([...plan.accounts]),
-            kind: plan.kind,
-          }),
+            kind: plan.kind
+          })
         )) !== true
       )
         throw new VerifyError('Local recovery policy stopped submission.');
       if (stop) return;
       checkApproval();
       const base = '/api/bulk/' + job + '/plans/' + plan.id;
-      let result = await call(base + '/submit', { transaction: signed });
+      let result = await call(base + '/submit', {transaction: signed});
       for (
         let n = 0;
         !(result.status === 'finalized' && result.settlement) &&
@@ -646,26 +536,15 @@ export async function claim(
         result = await call(base + '/status');
       }
       totals.transactions++;
-      if (
-        result.status === 'finalized' &&
-        result.settlement?.matched === true
-      ) {
+      if (result.status === 'finalized' && result.settlement?.matched === true) {
         const signature = encodeBase58(signatures[summary.wallet]);
         if (result.signature !== signature)
-          throw new VerifyError(
-            'Receipt signature mismatch. Check job status.',
-          );
+          throw new VerifyError('Receipt signature mismatch. Check job status.');
         if (options.beforeSign) {
-          const status = (
-            await rpc('getSignatureStatuses', [
-              [signature],
-              { searchTransactionHistory: true },
-            ])
-          )?.value?.[0];
+          const status = (await rpc('getSignatureStatuses', [[signature], {searchTransactionHistory: true}]))
+            ?.value?.[0];
           if (status?.confirmationStatus !== 'finalized' || status.err !== null)
-            throw new VerifyError(
-              'Independent finality could not be established.',
-            );
+            throw new VerifyError('Independent finality could not be established.');
         }
         errors = 0;
         totals.accounts += plan.accounts.length;
@@ -681,18 +560,13 @@ export async function claim(
             ' accounts · +' +
             sol(plan.customerNetLamports) +
             ' · ' +
-            (result.signature || ''),
+            (result.signature || '')
         );
       } else if (!['failed', 'rejected'].includes(result.status)) {
-        throw Error(
-          'A submitted batch is unresolved. Check its status before continuing.',
-        );
+        throw Error('A submitted batch is unresolved. Check its status before continuing.');
       } else {
         totals.failed++;
-        if (options.beforeSign)
-          throw Error(
-            'Automatic recovery stopped after a failed batch. Check status.',
-          );
+        if (options.beforeSign) throw Error('Automatic recovery stopped after a failed batch. Check status.');
         log(
           '[' +
             (next.index + 1) +
@@ -700,39 +574,31 @@ export async function claim(
             next.batches +
             '] not confirmed (' +
             (result.error || result.status) +
-            '). It will be retried.',
+            '). It will be retried.'
         );
         if (++errors >= 10)
-          throw Error(
-            'Too many failed transactions in a row. Run the same command again later.',
-          );
+          throw Error('Too many failed transactions in a row. Run the same command again later.');
       }
     }
   }
   if ((options.beforeSign || options.beforeSubmit) && parallel !== 1)
-    throw new VerifyError(
-      'Local recovery policy requires sequential execution.',
-    );
-  const workers = Array.from({ length: parallel }, worker);
+    throw new VerifyError('Local recovery policy requires sequential execution.');
+  const workers = Array.from({length: parallel}, worker);
   try {
     await Promise.all(workers);
   } catch (error) {
     stop = true;
     cancellation.abort();
     await Promise.allSettled(workers);
-    log(
-      'Stopped. Check the bulk status for any submissions already sent before resuming.',
-    );
+    log('Stopped. Check the bulk status for any submissions already sent before resuming.');
     throw error;
   }
   const final = await call('/api/bulk/' + job);
   if (options['dry-run']) {
     if (!verifiedPreview)
-      throw Error(
-        'No batch was available to verify. Check the job status. Nothing was signed.',
-      );
+      throw Error('No batch was available to verify. Check the job status. Nothing was signed.');
     log('Dry run passed for the first available batch. Nothing was signed.');
-    return { ...final, dryRun: true };
+    return {...final, dryRun: true};
   }
   log('');
   log(
@@ -742,7 +608,7 @@ export async function claim(
       totals.transactions +
       ' transactions, ' +
       sol(totals.net) +
-      ' to your wallet.',
+      ' to your wallet.'
   );
   for (const line of finalReport(final)) log(line);
   return final;
@@ -757,44 +623,29 @@ export function finalReport(final) {
     closed = done.closed ?? done.accounts ?? 0,
     withdrawn = done.withdrawn ?? 0,
     states = final.states || {},
-    open =
-      (states.pending || 0) +
-      (states.prepared || 0) +
-      (states.preparing || 0) +
-      (states.submitted || 0),
+    open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0),
     lines = [
       'Whole bulk claim: ' +
         closed +
         ' accounts closed' +
-        (withdrawn
-          ? ', ' + withdrawn + ' kept open with their excess SOL withdrawn'
-          : '') +
+        (withdrawn ? ', ' + withdrawn + ' kept open with their excess SOL withdrawn' : '') +
         '. ' +
         sol(done.netLamports || 0) +
         ' to you, ' +
         sol(done.serviceLamports || 0) +
-        ' service share.',
+        ' service share.'
     ];
-  if (final.skipped)
-    lines.push(
-      final.skipped +
-        ' accounts changed after the scan and were left untouched.',
-    );
+  if (final.skipped) lines.push(final.skipped + ' accounts changed after the scan and were left untouched.');
   if (final.failed?.transactions)
     lines.push(
       final.failed.transactions +
         ' transactions (' +
         final.failed.accounts +
-        ' accounts) failed three times and were left as they are. Scan the wallet again and start a new bulk claim to retry them.',
+        ' accounts) failed three times and were left as they are. Scan the wallet again and start a new bulk claim to retry them.'
     );
   if (states.blocked)
-    lines.push(
-      'A settlement differs from its review. Nothing more is sent: contact support@solsaver.site.',
-    );
-  else if (open)
-    lines.push(
-      'Some transactions are still open. Run the same command again to continue.',
-    );
+    lines.push('A settlement differs from its review. Nothing more is sent: contact support@solsaver.site.');
+  else if (open) lines.push('Some transactions are still open. Run the same command again to continue.');
   else if (final.complete && !final.skipped && !final.failed?.transactions)
     lines.push('Everything is claimed.');
   return lines;
@@ -810,27 +661,20 @@ export const EXIT_CODES = Object.freeze({
   error: 1,
   partial: 2,
   pending: 3,
-  refused: 4,
+  refused: 4
 });
 /** @param {any} final the job summary from the server */
 export function exitCode(final) {
   if (final?.dryRun || final?.nothingToClaim) return EXIT_CODES.done;
   const states = final?.states || {},
-    open =
-      (states.pending || 0) +
-      (states.prepared || 0) +
-      (states.preparing || 0) +
-      (states.submitted || 0);
+    open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
   if (states.blocked || open) return EXIT_CODES.pending;
   if (final?.failed?.transactions || final?.skipped) return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
 
-async function askLine(
-  /** @type {string} */ question,
-  output = process.stdout,
-) {
-  const rl = createInterface({ input: process.stdin, output });
+async function askLine(/** @type {string} */ question, output = process.stdout) {
+  const rl = createInterface({input: process.stdin, output});
   try {
     return await rl.question(question);
   } finally {
@@ -872,29 +716,26 @@ Exit codes: 0 done, 1 error, 2 accounts left, 3 still open, 4 refused by a secur
  * @param {Record<string, any>} options
  * @param {{log: (line: string) => void, ask: (question: string) => Promise<string>, sdk?: any, run?: typeof claim}} io
  */
-export async function claimWallet(options, { log, ask, sdk, run = claim }) {
+export async function claimWallet(options, {log, ask, sdk, run = claim}) {
   if (options.api || (options.cluster && options.cluster !== 'mainnet'))
     throw Error('Pass a --job code together with --api or --cluster.');
   if (!options.keypair)
     throw Error(
-      'Pass your wallet keypair file: claim --keypair ~/.config/solana/id.json. Using Phantom or another wallet app? Claim at https://solsaver.site instead.',
+      'Pass your wallet keypair file: claim --keypair ~/.config/solana/id.json. Using Phantom or another wallet app? Claim at https://solsaver.site instead.'
     );
   const signer = await loadKeypair(String(options.keypair)),
     job = await findJob(signer.address, {
       maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
-      minNetLamports: options['min-net-sol']
-        ? lamportsFromSol(String(options['min-net-sol']))
-        : 1n,
+      minNetLamports: options['min-net-sol'] ? lamportsFromSol(String(options['min-net-sol'])) : 1n,
       log,
       sol,
-      sdk,
+      sdk
     });
-  if (!job)
-    return { nothingToClaim: true, complete: true, wallet: signer.address };
+  if (!job) return {nothingToClaim: true, complete: true, wallet: signer.address};
   // Private, so only on a terminal: enough to check or continue this claim after an interruption.
   if (process.stderr.isTTY && !options['dry-run'])
     process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
-  return run({ ...options, job, signer }, { log, ask });
+  return run({...options, job, signer}, {log, ask});
 }
 
 /**
@@ -905,30 +746,23 @@ export async function claimWallet(options, { log, ask, sdk, run = claim }) {
  */
 export async function autoClaim(
   options,
-  {
-    log,
-    ask,
-    run = claimWallet,
-    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-    rounds = Infinity,
-  },
+  {log, ask, run = claimWallet, sleep = ms => new Promise(r => setTimeout(r, ms)), rounds = Infinity}
 ) {
-  if (options.job)
-    throw Error('--every claims the keypair wallet; leave out --job.');
+  if (options.job) throw Error('--every claims the keypair wallet; leave out --job.');
   if (!options.yes || options['dry-run'])
     throw Error(
-      'Automatic claims sign without asking: add --yes after one manual claim, or run a --dry-run first without --every.',
+      'Automatic claims sign without asking: add --yes after one manual claim, or run a --dry-run first without --every.'
     );
   const every = intervalMs(String(options.every));
   log(
     'Automatic claims every ' +
       options.every +
-      '. Each transaction is still checked and simulated before signing. Stop with Ctrl+C.',
+      '. Each transaction is still checked and simulated before signing. Stop with Ctrl+C.'
   );
   for (let round = 1; round <= rounds; round++) {
-    const { every: _every, ...once } = options;
+    const {every: _every, ...once} = options;
     try {
-      const result = await run(once, { log, ask });
+      const result = await run(once, {log, ask});
       if (!result?.nothingToClaim) {
         const code = exitCode(result);
         log('Round ' + round + ' finished with exit code ' + code + '.');
@@ -936,9 +770,7 @@ export async function autoClaim(
     } catch (error) {
       // A failed security check is never retried on a timer.
       if (error instanceof VerifyError) throw error;
-      log(
-        'Round ' + round + ' skipped: ' + /** @type {Error} */ (error).message,
-      );
+      log('Round ' + round + ' skipped: ' + /** @type {Error} */ (error).message);
     }
     if (round < rounds) {
       log('Next check in ' + options.every + '.');
@@ -950,7 +782,7 @@ export async function autoClaim(
 
 export async function main(argv = process.argv.slice(2)) {
   if (argv[0] === 'operator') {
-    const { command } = await import('solsaver-sdk/operator/cli');
+    const {command} = await import('solsaver-sdk/operator/cli');
     await command(argv.slice(1));
     return process.exitCode ?? 0;
   }
@@ -958,11 +790,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(VERSION);
     return EXIT_CODES.done;
   }
-  if (
-    !argv.length ||
-    argv.some((a) => a === '--help' || a === '-h') ||
-    argv[0] === 'help'
-  ) {
+  if (!argv.length || argv.some(a => a === '--help' || a === '-h') || argv[0] === 'help') {
     console.log(HELP);
     return EXIT_CODES.done;
   }
@@ -970,77 +798,58 @@ export async function main(argv = process.argv.slice(2)) {
     throw Error(
       validAddress(argv[0])
         ? 'Did you mean: scan ' + argv[0]
-        : 'Unknown command. Use scan, claim, status or modules. Run --help to see how.',
+        : 'Unknown command. Use scan, claim, status or modules. Run --help to see how.'
     );
-  const { command, options } = parseArgs(argv);
+  const {command, options} = parseArgs(argv);
   if (command === 'modules') {
-    if (Object.keys(options).some((k) => k !== 'json'))
-      throw Error('Use modules [--json].');
-    const { expectedModules } = await import('solsaver-sdk');
-    console.log(
-      options.json
-        ? JSON.stringify(expectedModules)
-        : expectedModules.join('\n'),
-    );
+    if (Object.keys(options).some(k => k !== 'json')) throw Error('Use modules [--json].');
+    const {expectedModules} = await import('solsaver-sdk');
+    console.log(options.json ? JSON.stringify(expectedModules) : expectedModules.join('\n'));
     return 0;
   }
   if (command === 'scan') {
-    const { runScan } = await import('./scan.mjs');
+    const {runScan} = await import('./scan.mjs');
     return runScan(options);
   }
-  if (
-    options.job
-      ? !/^[a-f0-9]{48}$/.test(String(options.job))
-      : command === 'status'
-  )
-    throw Error(
-      'Pass a valid --job code: 48 characters from solsaver.site or an earlier claim.',
-    );
+  if (options.job ? !/^[a-f0-9]{48}$/.test(String(options.job)) : command === 'status')
+    throw Error('Pass a valid --job code: 48 characters from solsaver.site or an earlier claim.');
   const json = options.json === true,
-    log = json
-      ? (/** @type {string} */ line) => console.error(line)
-      : console.log;
+    log = json ? (/** @type {string} */ line) => console.error(line) : console.log;
   if (options.every)
     return autoClaim(options, {
       log,
-      ask: (question) =>
-        askLine(question, json ? process.stderr : process.stdout),
+      ask: question => askLine(question, json ? process.stderr : process.stdout)
     });
   let result;
   if (command === 'status') {
-    result = await api(
-      String(options.api || 'https://solsaver.site').replace(/\/$/, ''),
-    )('/api/bulk/' + options.job);
+    result = await api(String(options.api || 'https://solsaver.site').replace(/\/$/, ''))(
+      '/api/bulk/' + options.job
+    );
     if (!json) for (const line of finalReport(result)) console.error(line);
   } else
     result = await (options.job ? claim : claimWallet)(options, {
       log,
-      ask: (question) =>
-        askLine(question, json ? process.stderr : process.stdout),
+      ask: question => askLine(question, json ? process.stderr : process.stdout)
     });
   const code = exitCode(result);
   if (json || command === 'status')
-    console.log(
-      JSON.stringify({ ...result, exitCode: code }, null, json ? 0 : 2),
-    );
+    console.log(JSON.stringify({...result, exitCode: code}, null, json ? 0 : 2));
   return code;
 }
 
 if (process.argv[1] && /solsaver(-cli)?\.(m?js|cjs)$/.test(process.argv[1]))
   main()
-    .then((code) => {
+    .then(code => {
       process.exitCode = code;
     })
-    .catch((error) => {
-      const code =
-        error instanceof VerifyError ? EXIT_CODES.refused : EXIT_CODES.error;
+    .catch(error => {
+      const code = error instanceof VerifyError ? EXIT_CODES.refused : EXIT_CODES.error;
       if (process.argv.includes('--json'))
-        console.log(JSON.stringify({ exitCode: code, error: error.message }));
+        console.log(JSON.stringify({exitCode: code, error: error.message}));
       console.error(
         error instanceof VerifyError
-          ? 'Verification stopped. Check job status before retrying: ' +
-              error.message
-          : 'Error: ' + error.message,
+          ? 'Verification stopped. Check job status before retrying: ' + error.message
+          : 'Error: ' + error.message
       );
       process.exitCode = code;
     });
