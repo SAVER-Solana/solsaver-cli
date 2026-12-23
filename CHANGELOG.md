@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.8.0
+
+- `claim --keypair <file>` now also withdraws deactivated stake, after the token accounts and with its own question (`--yes` answers it). Each stake account is one transaction. The client rebuilds it from the stake account as your own RPC sees it, checks every byte, the recipient from the signed authorization and the 3% stake rate, simulates it and signs only if everything matches. Finality is checked on your RPC too. Stake with another stake authority or a lockup is left for the website.
+- `scan` shows deactivated stake and points to `claim --keypair`.
+- Bundles SDK 0.17.0 (`solsaver-sdk/direct`). The checks for the token claim are byte-identical to 1.7.0.
+
 ## 1.7.0
 
 - `claim --keypair <file>` tells you when the wallet also has stake it can withdraw: deactivated and never taken out, or SOL above an active delegation. The command itself still claims token accounts only; withdraw the stake with a wallet app at https://solsaver.site.

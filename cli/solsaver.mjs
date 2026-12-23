@@ -34,8 +34,9 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob} from './scan.mjs';
+import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -665,11 +666,15 @@ export const EXIT_CODES = Object.freeze({
 });
 /** @param {any} final the job summary from the server */
 export function exitCode(final) {
-  if (final?.dryRun || final?.nothingToClaim) return EXIT_CODES.done;
+  const stake = Array.isArray(final?.stake) ? final.stake : [];
+  if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
+  if (final?.dryRun || final?.nothingToClaim)
+    return stake.some(r => r.state === 'failed') ? EXIT_CODES.partial : EXIT_CODES.done;
   const states = final?.states || {},
     open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
   if (states.blocked || open) return EXIT_CODES.pending;
-  if (final?.failed?.transactions || final?.skipped) return EXIT_CODES.partial;
+  if (final?.failed?.transactions || final?.skipped || stake.some(r => r.state === 'failed'))
+    return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
 
@@ -685,7 +690,8 @@ async function askLine(/** @type {string} */ question, output = process.stdout) 
 const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key never leaves this computer.
 
   scan <address>              See what a wallet can recover. Free, no key needed.
-  claim --keypair <file>      Claim it: shows the amount and fee, then asks before signing.
+  claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
+                              then asks before signing.
   status <code>               Check a claim you started.
   modules                     List the 41 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -716,7 +722,7 @@ Exit codes: 0 done, 1 error, 2 accounts left, 3 still open, 4 refused by a secur
  * @param {Record<string, any>} options
  * @param {{log: (line: string) => void, ask: (question: string) => Promise<string>, sdk?: any, run?: typeof claim}} io
  */
-export async function claimWallet(options, {log, ask, sdk, run = claim}) {
+export async function claimWallet(options, {log, ask, sdk, run = claim, direct, fetcher}) {
   if (options.api || (options.cluster && options.cluster !== 'mainnet'))
     throw Error('Pass a --job code together with --api or --cluster.');
   if (!options.keypair)
@@ -724,18 +730,40 @@ export async function claimWallet(options, {log, ask, sdk, run = claim}) {
       'Pass your wallet keypair file: claim --keypair ~/.config/solana/id.json. Using Phantom or another wallet app? Claim at https://solsaver.site instead.'
     );
   const signer = await loadKeypair(String(options.keypair)),
+    found = /** @type {{report?: any}} */ ({}),
     job = await findJob(signer.address, {
       maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
       minNetLamports: options['min-net-sol'] ? lamportsFromSol(String(options['min-net-sol'])) : 1n,
       log,
       sol,
-      sdk
+      sdk,
+      keep: found
     });
-  if (!job) return {nothingToClaim: true, complete: true, wallet: signer.address};
-  // Private, so only on a terminal: enough to check or continue this claim after an interruption.
-  if (process.stderr.isTTY && !options['dry-run'])
-    process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
-  return run({...options, job, signer}, {log, ask});
+  let result;
+  if (job) {
+    // Private, so only on a terminal: enough to check or continue this claim after an interruption.
+    if (process.stderr.isTTY && !options['dry-run'])
+      process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
+    result = await run({...options, job, signer}, {log, ask});
+  }
+  // Then the stake, with its own question and its own checks, whatever the token claim found.
+  const stake = await claimOthers(found.report, signer, {
+    log,
+    ask,
+    sol: lamports => sol(lamports),
+    yes: options.yes === true,
+    dryRun: options['dry-run'] === true,
+    rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
+    maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+    ...(fetcher ? {fetcher} : {}),
+    ...(direct ? {direct} : {})
+  });
+  const settled = stake.filter((/** @type {any} */ r) => r.state === 'settled').length;
+  if (!result)
+    result = settled
+      ? {complete: true, wallet: signer.address}
+      : {nothingToClaim: true, complete: true, wallet: signer.address};
+  return stake.length ? {...result, stake} : result;
 }
 
 /**

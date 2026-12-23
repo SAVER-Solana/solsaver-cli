@@ -71,6 +71,14 @@ export async function runScan(options, terminal = process.stderr, output = conso
     const {bulkCandidateAccounts: accounts, bulkGrossLamports: gross} = summary.bulk;
     output('Full scan complete: all ' + routes.modules.length + ' sources checked.');
     output('');
+    if (summary.stakeLamports > 0n)
+      output(
+        'Deactivated stake: about ' +
+          amount(summary.stakeLamports) +
+          ' SOL in ' +
+          summary.stakeAccounts +
+          (summary.stakeAccounts === 1 ? ' stake account.' : ' stake accounts.')
+      );
     output(
       accounts
         ? 'Claimable now: about ' +
@@ -95,7 +103,8 @@ export async function runScan(options, terminal = process.stderr, output = conso
     if (inventory.length)
       output('Holdings, nothing to claim: ' + inventory.map(m => m.name + ' ' + m.findings).join(', '));
     output('');
-    if (accounts) output('Claim with the wallet file on this computer:  claim --keypair <file>');
+    if (accounts || summary.stakeLamports > 0n)
+      output('Claim with the wallet file on this computer:  claim --keypair <file>');
     if (accounts || review.length || routes.nonceRows || routes.historyRows)
       output('Or review and claim with a wallet app:        https://solsaver.site');
   }
@@ -153,7 +162,7 @@ export function friendly(error) {
  * @param {{maxFeeBps: number, minNetLamports?: bigint, log: (line: string) => void, sol: (lamports: bigint) => string, sdk?: any}} options
  * @returns {Promise<string | null>} the private job code, or null when there is nothing to claim
  */
-export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol, sdk}) {
+export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol, sdk, keep}) {
   const {scan} = sdk ?? (await import('solsaver-sdk'));
   try {
     log('Checking ' + wallet + ' …');
@@ -163,8 +172,8 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
     });
     if (!report.complete)
       throw Error('The account check was incomplete, so nothing was started. Run the same command again.');
+    if (keep) keep.report = report;
     const found = report.bulkInventory;
-    // The command closes token accounts only; stake is withdrawn with a wallet app on the site.
     if (report.stakeLamports > 0n)
       log(
         'Also found: about ' +
@@ -172,11 +181,13 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
           ' in ' +
           report.stakeAccounts +
           (report.stakeAccounts === 1 ? ' stake account' : ' stake accounts') +
-          ' you can withdraw. Claim it with a wallet app at https://solsaver.site.'
+          ' you can withdraw.'
       );
     if (!found.accounts) {
       log(
-        'Nothing to claim from the command line: no empty token accounts or excess rent. Other finds (nonce accounts, creator fees, stake and more) are reviewed at https://solsaver.site.'
+        report.claims?.length
+          ? 'No empty token accounts or excess rent.'
+          : 'Nothing to claim from the command line: no empty token accounts or excess rent. Other finds (nonce accounts, creator fees and more) are reviewed at https://solsaver.site.'
       );
       return null;
     }

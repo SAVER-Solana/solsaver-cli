@@ -28,7 +28,7 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.16.0 operator. Check all 41 modules offline first.
+The CLI download bundles the SDK 0.17.0 operator. Check all 41 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
