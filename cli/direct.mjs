@@ -27,7 +27,7 @@ function line(row, sol) {
  * @param {any} signer the keypair signer
  * @param {{log: (line: string) => void, ask: (q: string) => Promise<string>, sol: (lamports: bigint) => string,
  *   yes?: boolean, dryRun?: boolean, rpcUrl: string, maxFeeBps: number, fetcher?: typeof fetch, direct?: any,
- *   authorityKeys?: {mainnet?: string}}} io
+ *   authorityKeys?: {mainnet?: string}, pinnedServiceWallet?: string, authorizationBytes?: Buffer}} io
  */
 export async function claimOthers(
   report,
@@ -42,7 +42,9 @@ export async function claimOthers(
     maxFeeBps,
     fetcher = fetch,
     direct,
-    authorityKeys = BULK_AUTHORITY_KEYS
+    authorityKeys = BULK_AUTHORITY_KEYS,
+    pinnedServiceWallet,
+    authorizationBytes
   }
 ) {
   const claims = (report?.claims || []).filter((/** @type {any} */ c) => c.kind === 'stake-withdraw');
@@ -65,11 +67,22 @@ export async function claimOthers(
     log('Stake left as it is.');
     return [];
   }
-  const response = await fetcher('https://solsaver.site/api/bulk-authorization?cluster=mainnet', {
-    redirect: 'error',
-    signal: AbortSignal.timeout(15000)
-  });
-  const raw = String((await response.json().catch(() => ({})))?.authorization ?? '');
+  // The same recipient rules as the token claim: a local authorization file or --service-wallet
+  // given on the command line must agree with the signed authorization.
+  const raw = authorizationBytes
+    ? Buffer.from(authorizationBytes).toString('utf8')
+    : String(
+        (
+          await (
+            await fetcher('https://solsaver.site/api/bulk-authorization?cluster=mainnet', {
+              redirect: 'error',
+              signal: AbortSignal.timeout(15000)
+            })
+          )
+            .json()
+            .catch(() => ({}))
+        )?.authorization ?? ''
+      );
   let authorization;
   try {
     authorization = verifyRecipientAuthorization(Buffer.from(raw, 'utf8'), authorityKeys.mainnet, {
@@ -78,6 +91,8 @@ export async function claimOthers(
   } catch (error) {
     throw new VerifyError(/** @type {Error} */ (error).message);
   }
+  if (pinnedServiceWallet !== undefined && pinnedServiceWallet !== authorization.serviceWallet)
+    throw new VerifyError('The service wallet does not match the signed recipient authorization.');
   const {claimDirect, SECURITY_CODES} = direct ?? (await import('solsaver-sdk/direct'));
   try {
     return await claimDirect({

@@ -213,3 +213,54 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
     throw friendly(error);
   }
 }
+
+/**
+ * After a claim with a key on this computer: the full 41-source check, started with a one-time
+ * off-chain signature that proves the key holds the wallet (it cannot move funds), so no browser
+ * check is needed. Lists what is left for a wallet app and, on a private terminal, a review link.
+ * @param {string} wallet
+ * @param {any} signer
+ * @param {{log: (line: string) => void, sdk?: any, interactive?: boolean}} io
+ */
+export async function reportOthers(wallet, signer, {log, sdk, interactive = false}) {
+  log('');
+  log(
+    'Checking all ' +
+      expectedModules.length +
+      ' sources. This key signs a one-time proof that it holds the wallet; it cannot move funds.'
+  );
+  let result;
+  try {
+    const {scanFull} = sdk ?? (await import('solsaver-sdk'));
+    result = await scanFull(wallet, {
+      signer,
+      integrationKey: process.env.SOLSAVER_INTEGRATION_KEY || undefined,
+      timeoutMs: 420000
+    });
+  } catch (error) {
+    log('The full check did not run: ' + friendly(error).message);
+    return null;
+  }
+  const routes = result.routes,
+    review = routes.modules.filter((/** @type {any} */ m) => m.route === 'owner-review');
+  if (!routes.complete)
+    log(
+      'Full check finished with limited coverage (' +
+        routes.modules.filter((/** @type {any} */ m) => m.status !== 'complete').length +
+        ' sources unfinished). Run the same command again later.'
+    );
+  if (review.length || routes.nonceRows || routes.historyRows) {
+    log('Also found, to review and claim with a wallet app:');
+    for (const m of review) log('  ' + m.name + '  ' + m.findings);
+    if (routes.nonceRows) log('  nonce accounts  ' + routes.nonceRows);
+    if (interactive) {
+      const link = await result.createReviewLink().catch(() => null);
+      if (link) log('Private review link (one time, connect this wallet there): ' + link.url);
+    } else log('Review them at https://solsaver.site.');
+  } else if (routes.complete) log('Nothing else found in the ' + expectedModules.length + ' sources.');
+  return {
+    complete: routes.complete,
+    review: review.map((/** @type {any} */ m) => ({name: m.name, findings: m.findings})),
+    nonceAccounts: routes.nonceRows
+  };
+}

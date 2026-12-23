@@ -4,8 +4,8 @@ import {createHash} from 'node:crypto';
 import {join, isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const pinned = {
-  'package.json': 'c5a39d82bb66b8e6bbec3ad0fa3f145f535eb928bec0e52339ab85cc0ed20ceb',
-  'index.js': '1751d1f6fcf7ae8f24dc0fee71a602e66e0aae83ffb4e3c78404bb36011d5f3b',
+  'package.json': '66760168381b36d9ca507c592a38d1e80efba8f3d4a21507ef927374728f358e',
+  'index.js': '4ef7b4317b5d2eb5cdaa83f902c2ab428ced311d7f8db4e9cfd6bb9447b2a7a4',
   'auto.js': 'bc51b712a6dd7f953873581aed88a9f704b995f92c22e91a000b0c75db25350d',
   'bulk.js': '896c97c55a7348bb0c2edd7f58ebbdea132a7b1283cc27ff93577afe4ac4fefc',
   'eligibility.js': 'bab24cc891768667d27ed0d28962ebf5836e4592b99fed9f7ec54fa705200996',

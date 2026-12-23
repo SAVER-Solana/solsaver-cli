@@ -33,10 +33,10 @@ import {
 import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
-import {findJob} from './scan.mjs';
+import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -691,7 +691,8 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
-                              then asks before signing.
+                              then asks before signing. Then checks all 41 sources and lists
+                              what is left, without a browser check.
   status <code>               Check a claim you started.
   modules                     List the 41 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -755,6 +756,12 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
     dryRun: options['dry-run'] === true,
     rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
     maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+    ...(options['service-wallet'] !== undefined
+      ? {pinnedServiceWallet: String(options['service-wallet'])}
+      : {}),
+    ...(options['recipient-authorization']
+      ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
+      : {}),
     ...(fetcher ? {fetcher} : {}),
     ...(direct ? {direct} : {})
   });
@@ -763,7 +770,17 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
     result = settled
       ? {complete: true, wallet: signer.address}
       : {nothingToClaim: true, complete: true, wallet: signer.address};
-  return stake.length ? {...result, stake} : result;
+  if (stake.length) result = {...result, stake};
+  // Last, everything else: the full check, which an automatic round leaves out to stay fast.
+  if (!options.auto) {
+    const others = await reportOthers(signer.address, signer, {
+      log,
+      sdk,
+      interactive: process.stderr.isTTY === true && options.json !== true
+    });
+    if (others) result = {...result, fullScan: others};
+  }
+  return result;
 }
 
 /**
@@ -790,7 +807,7 @@ export async function autoClaim(
   for (let round = 1; round <= rounds; round++) {
     const {every: _every, ...once} = options;
     try {
-      const result = await run(once, {log, ask});
+      const result = await run({...once, auto: true}, {log, ask});
       if (!result?.nothingToClaim) {
         const code = exitCode(result);
         log('Round ' + round + ' finished with exit code ' + code + '.');

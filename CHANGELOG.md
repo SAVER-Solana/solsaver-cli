@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.9.0
+
+- After `claim --keypair <file>`, the client checks all 41 sources and lists what is left for a wallet app, such as nonce accounts or creator fees, with a private review link on a terminal. No browser check: the key signs a one-time text that starts with the Solana off-chain domain (`0xff "solana offchain"`), so it can never be a transaction or move funds. Automatic rounds (`--every`) leave this check out to stay fast.
+- The stake withdrawal follows the same recipient rules as the token claim: `--service-wallet` and `--recipient-authorization` now apply to it too, and a mismatch stops it before signing.
+- Bundles SDK 0.18.0. The token-claim checks are byte-identical to 1.8.0.
+
 ## 1.8.0
 
 - `claim --keypair <file>` now also withdraws deactivated stake, after the token accounts and with its own question (`--yes` answers it). Each stake account is one transaction. The client rebuilds it from the stake account as your own RPC sees it, checks every byte, the recipient from the signed authorization and the 3% stake rate, simulates it and signs only if everything matches. Finality is checked on your RPC too. Stake with another stake authority or a lockup is left for the website.
