@@ -179,7 +179,8 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--max-fee-percent <n>` | Refuse any service rate above this. Default 10. At most two decimal places, no rounding |
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
-| `--yes` | Skip the `CLAIM` prompt |
+| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake is left alone |
+| `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
 | `--min-net-sol <SOL>` | Skip a round unless at least this much reaches you after all fees |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |

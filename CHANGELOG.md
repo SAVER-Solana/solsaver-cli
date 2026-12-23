@@ -2,6 +2,19 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.9.1
+
+Fixes. One changed default to know about if you run unattended:
+
+- `--yes` no longer withdraws deactivated stake. It answers for the token claim only, also with `--every`. Add `--stake` to include the stake. Without `--yes` the client asks about stake separately, as before.
+- The stake question shows the fee and what reaches the wallet in SOL, not only the rate. With a `--max-fee-percent` below the 3% stake rate the stake is left alone and the client says why.
+- A stake account that was checked and not withdrawn says why (a lockup, a changed account, a slow check or a failed read), and the exit code is 2, since the stake is still there.
+- If the stake step stops after a token claim (the site cannot be reached, or a signed check fails), the token claim is still reported, also in `--json`. A failed check still exits with 4 and still stops `--every`.
+- `--dry-run` no longer starts the full check: it began with a signed proof, and a dry run signs nothing.
+- After the full check, the list of other sources says they hold records, not that they can all be claimed. The review shows which can.
+- A rejected key proof (usually a wrong clock) and the daily scan limits now get plain messages.
+- The token-claim checks are byte-identical to 1.9.0.
+
 ## 1.9.0
 
 - After `claim --keypair <file>`, the client checks all 41 sources and lists what is left for a wallet app, such as nonce accounts or creator fees, with a private review link on a terminal. No browser check: the key signs a one-time text that starts with the Solana off-chain domain (`0xff "solana offchain"`), so it can never be a transaction or move funds. Automatic rounds (`--every`) leave this check out to stay fast.

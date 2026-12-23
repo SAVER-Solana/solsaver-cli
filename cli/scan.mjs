@@ -146,6 +146,9 @@ const MESSAGES = {
   SCAN_FAILED: 'The scan did not finish. Run the same command again.',
   NETWORK_ERROR: 'solsaver.site could not be reached. Check your connection.',
   INVALID_ADDRESS: 'That is not a valid Solana address.',
+  SCAN_BUDGET_DEEP: 'Full scans are paused for the rest of today and open again at 00:00 UTC.',
+  SCAN_REQUEST_LIMIT:
+    'Scan limit reached for now. Run the same command again later, or scan at https://solsaver.site.',
   TURNSTILE_REQUIRED:
     'A full scan needs a one-time browser check. Run this in a normal terminal without --json, or scan at https://solsaver.site.'
 };
@@ -238,7 +241,13 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
       timeoutMs: 420000
     });
   } catch (error) {
-    log('The full check did not run: ' + friendly(error).message);
+    log(
+      'The full check did not run: ' +
+        // With a key, a browser check is asked for only when the site turned the proof down.
+        (error?.code === 'TURNSTILE_REQUIRED'
+          ? "the site did not accept this key's proof. Check this computer's clock, or scan at https://solsaver.site."
+          : friendly(error).message)
+    );
     return null;
   }
   const routes = result.routes,
@@ -250,7 +259,8 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
         ' sources unfinished). Run the same command again later.'
     );
   if (review.length || routes.nonceRows || routes.historyRows) {
-    log('Also found, to review and claim with a wallet app:');
+    // Records, not amounts: only the review shows which of them can be claimed.
+    log('Other sources hold records for this wallet. Not all can be claimed; a wallet app shows which:');
     for (const m of review) log('  ' + m.name + '  ' + m.findings);
     if (routes.nonceRows) log('  nonce accounts  ' + routes.nonceRows);
     if (interactive) {

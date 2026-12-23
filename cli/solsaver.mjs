@@ -36,7 +36,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -84,6 +84,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
+    ...(command === 'claim' ? ['stake'] : []),
     'yes',
     'dry-run',
     'help',
@@ -133,6 +134,9 @@ export function parseArgs(argv) {
     options[name] = value;
   }
   if (options.yes && options['dry-run']) throw Error('Do not combine --yes and --dry-run.');
+  if (options.stake && !options.yes)
+    throw Error('Use --stake together with --yes. Without --yes the client asks about stake itself.');
+  if (options.stake && options.job) throw Error('--stake claims the keypair wallet; leave out --job.');
   return {command, options};
 }
 
@@ -668,13 +672,16 @@ export const EXIT_CODES = Object.freeze({
 export function exitCode(final) {
   const stake = Array.isArray(final?.stake) ? final.stake : [];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
+  if (final?.refused) return EXIT_CODES.refused;
   if (final?.dryRun || final?.nothingToClaim)
-    return stake.some(r => r.state === 'failed') ? EXIT_CODES.partial : EXIT_CODES.done;
+    return stake.some(r => r.state !== 'settled') || final?.stakeError ? EXIT_CODES.partial : EXIT_CODES.done;
   const states = final?.states || {},
     open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
   if (states.blocked || open) return EXIT_CODES.pending;
   if (final?.failed?.transactions || final?.skipped || stake.some(r => r.state === 'failed'))
     return EXIT_CODES.partial;
+  // Stake checked but not withdrawn (a lockup, a changed account, a failed read) is still there.
+  if (stake.some(r => r.state === 'skipped') || final?.stakeError) return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
 
@@ -701,7 +708,8 @@ Common options
   --dry-run                   Check the first transaction without signing.
   --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
   --max-fee-percent <n>       Refuse a higher service rate (default 10).
-  --yes                       Do not ask before signing (needs --keypair).
+  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake alone.
+  --stake                     With --yes: withdraw deactivated stake too (3% fee).
   --json                      One JSON result on stdout, progress on stderr.
 
 More
@@ -748,31 +756,49 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
     result = await run({...options, job, signer}, {log, ask});
   }
   // Then the stake, with its own question and its own checks, whatever the token claim found.
-  const stake = await claimOthers(found.report, signer, {
-    log,
-    ask,
-    sol: lamports => sol(lamports),
-    yes: options.yes === true,
-    dryRun: options['dry-run'] === true,
-    rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
-    maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
-    ...(options['service-wallet'] !== undefined
-      ? {pinnedServiceWallet: String(options['service-wallet'])}
-      : {}),
-    ...(options['recipient-authorization']
-      ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
-      : {}),
-    ...(fetcher ? {fetcher} : {}),
-    ...(direct ? {direct} : {})
-  });
+  let stake = [],
+    stakeError;
+  try {
+    stake = await claimOthers(found.report, signer, {
+      log,
+      ask,
+      sol: lamports => sol(lamports),
+      yes: options.yes === true,
+      stake: options.stake === true,
+      dryRun: options['dry-run'] === true,
+      rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
+      maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+      ...(options['service-wallet'] !== undefined
+        ? {pinnedServiceWallet: String(options['service-wallet'])}
+        : {}),
+      ...(options['recipient-authorization']
+        ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
+        : {}),
+      ...(fetcher ? {fetcher} : {}),
+      ...(direct ? {direct} : {})
+    });
+  } catch (error) {
+    // Nothing claimed yet: the error stands as before. After a token claim it must not hide that
+    // claim, so it is reported beside it, and a refused check still ends with its own exit code.
+    if (!result) throw error;
+    stakeError = /** @type {Error} */ (error);
+    log('Stake step stopped: ' + stakeError.message);
+  }
   const settled = stake.filter((/** @type {any} */ r) => r.state === 'settled').length;
   if (!result)
     result = settled
       ? {complete: true, wallet: signer.address}
       : {nothingToClaim: true, complete: true, wallet: signer.address};
   if (stake.length) result = {...result, stake};
-  // Last, everything else: the full check, which an automatic round leaves out to stay fast.
-  if (!options.auto) {
+  if (stakeError)
+    result = {
+      ...result,
+      stakeError: stakeError.message,
+      ...(stakeError instanceof VerifyError ? {refused: true} : {})
+    };
+  // Last, everything else: the full check. An automatic round leaves it out to stay fast, and a
+  // dry run, which signs nothing, leaves it out too: it starts with a signed proof.
+  if (!options.auto && !options['dry-run'] && !stakeError) {
     const others = await reportOthers(signer.address, signer, {
       log,
       sdk,
@@ -808,6 +834,9 @@ export async function autoClaim(
     const {every: _every, ...once} = options;
     try {
       const result = await run({...once, auto: true}, {log, ask});
+      // A refused check in the stake step after a token claim comes back in the result: it stops
+      // the timer exactly like one thrown before anything was claimed.
+      if (result?.refused) throw new VerifyError(result.stakeError);
       if (!result?.nothingToClaim) {
         const code = exitCode(result);
         log('Round ' + round + ' finished with exit code ' + code + '.');
