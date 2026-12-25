@@ -147,6 +147,37 @@ export async function verifyAgainstChain(decoded, expected, rpc, rentCache = new
   return {grossLamports: gross, serviceLamports: decoded.serviceLamports, keys, infos};
 }
 
+// The wallet and service changes come from the simulation's own balances before and after, read in
+// one call. Comparing with a balance read in an earlier call breaks when another transaction (one of
+// this claim's own parallel batches, or another customer's fee) lands in between. An RPC that does
+// not report them falls back to that earlier read.
+function balanceChange(value, messageBytes, expected, before, after) {
+  const pre = value?.preBalances,
+    post = value?.postBalances;
+  if (Array.isArray(pre) && Array.isArray(post) && pre.length === post.length) {
+    let keys = [];
+    try {
+      keys = getCompiledTransactionMessageDecoder().decode(messageBytes).staticAccounts.map(String);
+    } catch {
+      // An undecodable message matches nothing below.
+    }
+    const at = (/** @type {string} */ key) => {
+      const i = keys.indexOf(key);
+      return i >= 0 &&
+        keys.length <= pre.length &&
+        Number.isSafeInteger(pre[i]) &&
+        Number.isSafeInteger(post[i])
+        ? BigInt(post[i]) - BigInt(pre[i])
+        : null;
+    };
+    return {operator: at(expected.operator), service: at(expected.serviceWallet)};
+  }
+  return {
+    operator: after?.[0] ? BigInt(after[0].lamports) - BigInt(before[0].lamports) : null,
+    service: after?.[1] ? BigInt(after[1].lamports) - BigInt(before[1].lamports) : null
+  };
+}
+
 // Simulate the exact unsigned message on the operator's RPC before signing. The server performs
 // its own signature-verifying simulation again before broadcast.
 export async function verifySimulation(wire, decoded, checked, expected, rpc) {
@@ -202,14 +233,15 @@ export async function verifySimulation(wire, decoded, checked, expected, rpc) {
     }
   ]);
   const after = result?.value?.accounts;
+  const change = balanceChange(result?.value, tx.messageBytes, expected, before.value, after);
   if (
     result?.value?.err !== null ||
     !Array.isArray(after) ||
     after.length !== addresses.length ||
     !after[0] ||
     !after[1] ||
-    BigInt(after[0].lamports) - BigInt(before.value[0].lamports) !== gross - fee - decoded.serviceLamports ||
-    BigInt(after[1].lamports) - BigInt(before.value[1].lamports) !== decoded.serviceLamports ||
+    change.operator !== gross - fee - decoded.serviceLamports ||
+    change.service !== decoded.serviceLamports ||
     checked.keys.some((key, i) => {
       const next = after[i + 2],
         original = before.value[i + 2];

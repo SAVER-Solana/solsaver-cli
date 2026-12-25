@@ -2,6 +2,13 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.9.2
+
+One fix:
+
+- A claim with several transactions in flight (the default `--parallel 4`) could stop with "Simulation does not match the authorized recovery" when one of its own transactions, or another customer's service fee, landed between the balance read and the simulation. The wallet and service changes are now read from the simulation's own balances before and after, in one call. The checks are as strict as before: the same exact split, the same per-account checks. An RPC that does not report those balances uses the earlier read, as in 1.9.1.
+- Nothing else in the token claim or the stake step changed.
+
 ## 1.9.1
 
 Fixes. One changed default to know about if you run unattended:

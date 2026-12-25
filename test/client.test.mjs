@@ -2,6 +2,7 @@
 // by SOLSAVER's server compiler: one honest batch and tampered ones the client must refuse.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {getCompiledTransactionMessageDecoder, getTransactionDecoder} from '@solana/kit';
 import {readFileSync} from 'node:fs';
 import {decodePlan, verifyAgainstChain, verifySimulation, VerifyError} from '../cli/verify.mjs';
 import {verifyRecipientAuthorization} from '../cli/recipient-authorization.mjs';
@@ -105,6 +106,51 @@ test('refuses a simulation whose balance changes differ from the verified recove
   // The simulation paying the service more than the transaction says is refused.
   await assert.rejects(
     verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(allowed + 1)),
+    /Simulation does not match/
+  );
+});
+
+test('balance changes come from the simulation itself, so parallel batches landing in between do not stop a claim', async () => {
+  const good = decodePlan(bytes(v.good.wire), expected),
+    options = {operator: v.operator, serviceWallet: v.serviceWallet, serviceFeeBps: 1000};
+  const checked = await verifyAgainstChain(good, options, chain());
+  const fee = Number(good.priorityLamports) + 5000;
+  const allowed = Math.floor(((v.grossLamports - fee) * 1000) / 10000);
+  const honest = {...good, serviceLamports: BigInt(allowed)};
+  const keys = getCompiledTransactionMessageDecoder()
+    .decode(getTransactionDecoder().decode(bytes(v.good.wire)).messageBytes)
+    .staticAccounts.map(String);
+  // Another batch of this claim landed after the balance read: the wallet already holds 0.5 SOL more.
+  const simulated = (net, service) => async (method, params) => {
+    if (method === 'getFeeForMessage') return {value: fee};
+    if (method === 'simulateTransaction') {
+      const pre = keys.map(key => (key === v.operator ? 1_500_000_000 : key === v.serviceWallet ? 1_000_000_000 : 1));
+      const post = keys.map((key, i) =>
+        key === v.operator ? pre[i] + net : key === v.serviceWallet ? pre[i] + service : pre[i]
+      );
+      return {
+        value: {
+          err: null,
+          preBalances: pre,
+          postBalances: post,
+          accounts: [
+            {lamports: 1_500_000_000 + net},
+            {lamports: 1_000_000_000 + service},
+            ...v.accounts.map(() => null)
+          ]
+        }
+      };
+    }
+    return chain()(method, params);
+  };
+  const net = v.grossLamports - fee - allowed;
+  await verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(net, allowed));
+  await assert.rejects(
+    verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(net - 1, allowed + 1)),
+    /Simulation does not match/
+  );
+  await assert.rejects(
+    verifySimulation(bytes(v.good.wire), honest, checked, options, simulated(net + 1, allowed)),
     /Simulation does not match/
   );
 });
