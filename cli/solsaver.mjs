@@ -36,7 +36,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.9.2';
+const VERSION = '1.10.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -84,7 +84,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
-    ...(command === 'claim' ? ['stake'] : []),
+    ...(command === 'claim' ? ['stake', 'buffers'] : []),
     'yes',
     'dry-run',
     'help',
@@ -137,6 +137,12 @@ export function parseArgs(argv) {
   if (options.stake && !options.yes)
     throw Error('Use --stake together with --yes. Without --yes the client asks about stake itself.');
   if (options.stake && options.job) throw Error('--stake claims the keypair wallet; leave out --job.');
+  if (options.buffers && !options.yes)
+    throw Error('Use --buffers together with --yes. Without --yes the client asks about buffers itself.');
+  if (options.buffers && (options.job || options.every))
+    throw Error(
+      "--buffers closes the keypair wallet's leftover deploy buffers once; leave out --job and --every."
+    );
   return {command, options};
 }
 
@@ -670,7 +676,10 @@ export const EXIT_CODES = Object.freeze({
 });
 /** @param {any} final the job summary from the server */
 export function exitCode(final) {
-  const stake = Array.isArray(final?.stake) ? final.stake : [];
+  const stake = [
+    ...(Array.isArray(final?.stake) ? final.stake : []),
+    ...(Array.isArray(final?.buffers) ? final.buffers : [])
+  ];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
   if (final?.dryRun || final?.nothingToClaim)
@@ -698,8 +707,8 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
-                              then asks before signing. Then checks all 41 sources and lists
-                              what is left, without a browser check.
+                              then asks before signing. Then checks all 41 sources, offers to
+                              close leftover program-deploy buffers and lists what is left.
   status <code>               Check a claim you started.
   modules                     List the 41 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -707,9 +716,10 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 Common options
   --dry-run                   Check the first transaction without signing.
   --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
-  --max-fee-percent <n>       Refuse a higher service rate (default 10).
+  --max-fee-percent <n>       Refuse a higher service rate (default 10; 20 for deploy buffers).
   --yes                       Do not ask before the token claim (needs --keypair). Leaves stake alone.
   --stake                     With --yes: withdraw deactivated stake too (3% fee).
+  --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
   --json                      One JSON result on stdout, progress on stderr.
 
 More
@@ -758,25 +768,25 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
   // Then the stake, with its own question and its own checks, whatever the token claim found.
   let stake = [],
     stakeError;
+  const common = {
+    log,
+    ask,
+    sol: lamports => sol(lamports),
+    yes: options.yes === true,
+    dryRun: options['dry-run'] === true,
+    rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
+    maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+    ...(options['service-wallet'] !== undefined
+      ? {pinnedServiceWallet: String(options['service-wallet'])}
+      : {}),
+    ...(options['recipient-authorization']
+      ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
+      : {}),
+    ...(fetcher ? {fetcher} : {}),
+    ...(direct ? {direct} : {})
+  };
   try {
-    stake = await claimOthers(found.report, signer, {
-      log,
-      ask,
-      sol: lamports => sol(lamports),
-      yes: options.yes === true,
-      stake: options.stake === true,
-      dryRun: options['dry-run'] === true,
-      rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
-      maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
-      ...(options['service-wallet'] !== undefined
-        ? {pinnedServiceWallet: String(options['service-wallet'])}
-        : {}),
-      ...(options['recipient-authorization']
-        ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
-        : {}),
-      ...(fetcher ? {fetcher} : {}),
-      ...(direct ? {direct} : {})
-    });
+    stake = await claimOthers(found.report, signer, {...common, stake: options.stake === true});
   } catch (error) {
     // Nothing claimed yet: the error stands as before. After a token claim it must not hide that
     // claim, so it is reported beside it, and a refused check still ends with its own exit code.
@@ -799,12 +809,40 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
   // Last, everything else: the full check. An automatic round leaves it out to stay fast, and a
   // dry run, which signs nothing, leaves it out too: it starts with a signed proof.
   if (!options.auto && !options['dry-run'] && !stakeError) {
-    const others = await reportOthers(signer.address, signer, {
-      log,
-      sdk,
-      interactive: process.stderr.isTTY === true && options.json !== true
-    });
+    const full = /** @type {{report?: any}} */ ({}),
+      others = await reportOthers(signer.address, signer, {
+        log,
+        sdk,
+        interactive: process.stderr.isTTY === true && options.json !== true,
+        keep: full
+      });
     if (others) result = {...result, fullScan: others};
+    // Leftover deploy buffers show up only in that full check: their own question, their own checks.
+    try {
+      const buffers = await claimOthers(full.report, signer, {
+        ...common,
+        kind: 'buffer-close',
+        stake: options.buffers === true,
+        // The rate is shown and answered for by itself. A cap given on the command line still holds.
+        maxFeeBps: options['max-fee-percent'] === undefined ? 2000 : common.maxFeeBps,
+        ...(process.stderr.isTTY === true && options.json !== true
+          ? {reviewLink: () => full.report.createReviewLink()}
+          : {})
+      });
+      if (buffers.length) {
+        const closed = buffers.some((/** @type {any} */ r) => r.state === 'settled');
+        result = {...result, buffers};
+        if (closed && result.nothingToClaim) result = {...result, nothingToClaim: undefined};
+      }
+    } catch (error) {
+      // What was claimed before this step stands; a refused check keeps its own exit code.
+      log('Buffer step stopped: ' + /** @type {Error} */ (error).message);
+      result = {
+        ...result,
+        stakeError: /** @type {Error} */ (error).message,
+        ...(error instanceof VerifyError ? {refused: true} : {})
+      };
+    }
   }
   return result;
 }

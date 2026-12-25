@@ -2,6 +2,15 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.10.0
+
+One new step:
+
+- After the full check, `claim --keypair` offers to close the wallet's leftover program-deploy buffers (left by a failed or cancelled `solana program deploy`). It shows the amount, the 20% service fee and what reaches the wallet, says that closing is permanent, and asks you to type `CLAIM`. Unattended runs close buffers only with `--buffers` together with `--yes`; `--yes` alone leaves them.
+- A buffer used in the last 7 days, or one your RPC has no history for, is left alone and the client says why. A deployed program is never touched: each transaction is rebuilt and checked on your computer (loader owner, buffer state, your wallet as its authority, the loader's Close instruction, the fee only to the signed recipient) and simulated before signing.
+- `--max-fee-percent` still holds: below 20% the buffers are left. If the signed recipient authorization does not allow 20% yet, nothing is asked or signed and the client points to a wallet app instead.
+- Bundles SDK 0.19.0. The token claim and stake step are unchanged.
+
 ## 1.9.2
 
 One fix:

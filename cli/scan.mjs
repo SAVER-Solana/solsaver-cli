@@ -225,7 +225,7 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
  * @param {any} signer
  * @param {{log: (line: string) => void, sdk?: any, interactive?: boolean}} io
  */
-export async function reportOthers(wallet, signer, {log, sdk, interactive = false}) {
+export async function reportOthers(wallet, signer, {log, sdk, interactive = false, keep = {}}) {
   log('');
   log(
     'Checking all ' +
@@ -250,8 +250,13 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     );
     return null;
   }
+  keep.report = result;
+  // Buffers this client can close itself are offered on their own, right after this list.
+  const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close');
   const routes = result.routes,
-    review = routes.modules.filter((/** @type {any} */ m) => m.route === 'owner-review');
+    review = routes.modules.filter(
+      (/** @type {any} */ m) => m.route === 'owner-review' && !(direct && m.name === 'program-buffers')
+    );
   if (!routes.complete)
     log(
       'Full check finished with limited coverage (' +
@@ -267,7 +272,8 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
       const link = await result.createReviewLink().catch(() => null);
       if (link) log('Private review link (one time, connect this wallet there): ' + link.url);
     } else log('Review them at https://solsaver.site.');
-  } else if (routes.complete) log('Nothing else found in the ' + expectedModules.length + ' sources.');
+  } else if (routes.complete && !direct)
+    log('Nothing else found in the ' + expectedModules.length + ' sources.');
   return {
     complete: routes.complete,
     review: review.map((/** @type {any} */ m) => ({name: m.name, findings: m.findings})),

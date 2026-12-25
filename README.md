@@ -28,7 +28,7 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.18.0 operator. Check all 41 modules offline first.
+The CLI download bundles the SDK 0.19.0 operator. Check all 41 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -181,6 +181,7 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
 | `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake is left alone |
 | `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
+| `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
 | `--min-net-sol <SOL>` | Skip a round unless at least this much reaches you after all fees |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
