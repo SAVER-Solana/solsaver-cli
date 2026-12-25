@@ -2,6 +2,15 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.10.1
+
+Small fixes to the buffer step from 1.10.0:
+
+- If the signed recipient authorization does not allow the 20% rate yet, the buffers are listed as skipped (`RATE_NOT_AUTHORIZED`) and the exit code is 2, so a script sees they are still there. Before, it ended with 0.
+- In `--json`, an error in the buffer step is reported as `bufferError`, no longer as `stakeError`.
+- One buffer is "it", not "them", in the question.
+- Nothing in the checks before signing changed.
+
 ## 1.10.0
 
 One new step:

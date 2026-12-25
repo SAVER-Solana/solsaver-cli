@@ -16,7 +16,6 @@ const KINDS = {
     one: 'stake account',
     many: 'stake accounts',
     row: 'Stake ',
-    it: 'the stake',
     action: 'withdraw',
     done: 'withdrawn',
     left: 'Stake left as it is',
@@ -29,7 +28,6 @@ const KINDS = {
     one: 'buffer',
     many: 'buffers',
     row: 'Buffer ',
-    it: 'the buffers',
     action: 'close',
     done: 'closed',
     left: 'Buffers left as they are',
@@ -107,6 +105,9 @@ export async function claimOthers(
   const words = KINDS[kind],
     claims = (report?.claims || []).filter((/** @type {any} */ c) => c.kind === kind);
   if (!claims.length) return [];
+  // Stake reads as one amount; buffers are counted one by one.
+  const many = kind !== 'stake-withdraw' && claims.length > 1,
+    them = many ? 'them' : 'it';
   const {claimDirect, SECURITY_CODES, DIRECT_KINDS} = direct ?? (await import('solsaver-sdk/direct'));
   // The highest rate the SDK accepts for this kind; the server's plan must not exceed it.
   const bps = BigInt(DIRECT_KINDS?.[kind] ?? words.bps),
@@ -143,8 +144,8 @@ export async function claimOthers(
   if (dryRun) {
     log(
       'Dry run: ' +
-        words.it +
-        (claims.length === 1 || kind === 'stake-withdraw' ? ' was' : ' were') +
+        (kind === 'stake-withdraw' ? 'the stake' : many ? 'the buffers' : 'the buffer') +
+        (many ? ' were' : ' was') +
         ' not ' +
         words.done +
         '.'
@@ -191,7 +192,7 @@ export async function claimOthers(
         ' to ' +
         words.action +
         ' ' +
-        (kind === 'stake-withdraw' ? 'it' : 'them') +
+        them +
         ' too.'
     );
     return [];
@@ -207,7 +208,13 @@ export async function claimOthers(
           ': this client may not sign at that rate yet. Close them with a wallet app' +
           (link ? ' (private link, one time): ' + link.url : ' at https://solsaver.site.')
       );
-      return [];
+      // Still there: listed as skipped, so the exit code says so (2) to a script.
+      return claims.map((/** @type {any} */ c) => ({
+        kind,
+        account: c.account,
+        state: 'skipped',
+        reason: 'RATE_NOT_AUTHORIZED'
+      }));
     }
     log(
       'Closing a buffer is permanent and ends any deploy that still uses it. Buffers used in the last 7 days are skipped.'
@@ -215,15 +222,8 @@ export async function claimOthers(
   }
   if (
     !yes &&
-    (
-      await ask(
-        'Type CLAIM to ' +
-          words.action +
-          ' ' +
-          (kind === 'stake-withdraw' ? 'it' : 'them') +
-          ', or press Enter to skip: '
-      )
-    ).trim() !== 'CLAIM'
+    (await ask('Type CLAIM to ' + words.action + ' ' + them + ', or press Enter to skip: ')).trim() !==
+      'CLAIM'
   ) {
     log(words.left + '.');
     return [];

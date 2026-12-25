@@ -14,7 +14,7 @@ node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json --dry-run
 node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
 ```
 
-`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. Run `--help` for every option.
+`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. After the token accounts it asks separately about deactivated stake (3% fee), then checks all 41 sources and asks separately about leftover program-deploy buffers (20% fee). Run `--help` for every option.
 
 **Bots and market makers:** let it clean up on its own. After one manual claim, run
 
@@ -176,10 +176,10 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | --- | --- |
 | `--rpc <url>` | Your own RPC for every check (recommended at this size). Default: public mainnet |
 | `--parallel <1-8>` | Transactions in flight at once. Default 4 |
-| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10. At most two decimal places, no rounding |
+| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10 (20 for deploy buffers, which have their own question). At most two decimal places, no rounding |
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
-| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake is left alone |
+| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake and deploy buffers are left alone |
 | `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |

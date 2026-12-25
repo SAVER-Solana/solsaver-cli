@@ -36,7 +36,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -683,14 +683,17 @@ export function exitCode(final) {
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
   if (final?.dryRun || final?.nothingToClaim)
-    return stake.some(r => r.state !== 'settled') || final?.stakeError ? EXIT_CODES.partial : EXIT_CODES.done;
+    return stake.some(r => r.state !== 'settled') || final?.stakeError || final?.bufferError
+      ? EXIT_CODES.partial
+      : EXIT_CODES.done;
   const states = final?.states || {},
     open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
   if (states.blocked || open) return EXIT_CODES.pending;
   if (final?.failed?.transactions || final?.skipped || stake.some(r => r.state === 'failed'))
     return EXIT_CODES.partial;
   // Stake checked but not withdrawn (a lockup, a changed account, a failed read) is still there.
-  if (stake.some(r => r.state === 'skipped') || final?.stakeError) return EXIT_CODES.partial;
+  if (stake.some(r => r.state === 'skipped') || final?.stakeError || final?.bufferError)
+    return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
 
@@ -717,7 +720,8 @@ Common options
   --dry-run                   Check the first transaction without signing.
   --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
   --max-fee-percent <n>       Refuse a higher service rate (default 10; 20 for deploy buffers).
-  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake alone.
+  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake and
+                              deploy buffers alone.
   --stake                     With --yes: withdraw deactivated stake too (3% fee).
   --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
   --json                      One JSON result on stdout, progress on stderr.
@@ -839,7 +843,7 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
       log('Buffer step stopped: ' + /** @type {Error} */ (error).message);
       result = {
         ...result,
-        stakeError: /** @type {Error} */ (error).message,
+        bufferError: /** @type {Error} */ (error).message,
         ...(error instanceof VerifyError ? {refused: true} : {})
       };
     }
