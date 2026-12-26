@@ -58,8 +58,9 @@ Coverage needs no credentials. For a private quote configure the adapter and env
 - Process hundreds or thousands of accounts in batches of up to 48 accounts per transaction, subject to transaction limits.
 - Verify each transaction independently against your chosen Solana RPC, simulate it and sign locally.
 - Resume interrupted recovery jobs and report results as JSON for automation.
+- Withdraw deactivated stake (3% fee) and close leftover program-deploy buffers (20% fee) from the same wallet, each after its own question.
 
-This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. The CLI handles empty token account closures and excess token-account rent only. Other supported recovery sources are available through the website.
+This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. Besides token accounts, `claim --keypair` withdraws deactivated stake and closes leftover program-deploy buffers. Other supported sources, such as nonce accounts or creator fees, are listed after the full check for review in a wallet app on the website.
 
 Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
 
@@ -88,7 +89,9 @@ transactions, never the key. Before it signs anything, it checks each transactio
 - **Exact contents.** It decodes the transaction bytes it is about to sign: the fee payer must be
   your wallet, there may be only your signature, and the only instructions allowed are token
   account closures or excess-rent withdrawals paying **to your wallet**, plus exactly one transfer
-  of the service share. Anything else stops it before signing.
+  of the service share. Anything else stops it before signing. The stake and buffer steps rebuild
+  their own transactions the same way: only the stake withdrawal or the loader's buffer close,
+  paying to your wallet, plus one service-share transfer.
 - **Against the chain.** It reads every account from the RPC you choose (`--rpc`) and recomputes
   the gross amount, the network fee and the service share, which must stay within the signed rate.
 - **Simulation.** It simulates the exact message and compares every balance change.
@@ -207,6 +210,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 - 10% on the first 10 SOL recovered.
 - 5% on the portion above 10 SOL.
+- Deactivated stake: 3%. Leftover program-deploy buffers: 20%.
 - Free scanning.
 - No upfront payment: the fee is taken inside each claim transaction.
 
@@ -219,7 +223,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 | 100 SOL | 5.50 SOL | 94.50 SOL |
 | 1,000 SOL | 50.50 SOL | 949.50 SOL |
 
-Illustrative bulk claim examples, before network fees (5,000 lamports per transaction plus any
+Illustrative token clean-up examples, before network fees (5,000 lamports per transaction plus any
 priority fee). Your claim gets one overall rate from the scan's estimate, rounded down to whole
 hundredths of a percent in your favour; each transaction pays its network fee first and the service
 fee is that rate of the rest. The exact calculation is in [cli/pricing.mjs](cli/pricing.mjs), the
