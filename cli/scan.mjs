@@ -1,3 +1,4 @@
+import {classifyModule} from './eligibility.mjs';
 import {scanFull, expectedModules} from 'solsaver-sdk';
 
 // Exact lamports as SOL, without floating point.
@@ -11,16 +12,13 @@ function amount(lamports) {
       .replace(/0{1,3}$/, '')
   );
 }
-// Older SDKs report all locked CPMM positions as inventory, including fee keys.
+// Apply the shared discovery policy even with the bundled older SDK.
 function reviewRoutes(result) {
   const routes = result.routes;
   if (!routes.complete) return routes;
-  const fees = result.modules
-    ?.find((m) => m.name === 'raydium-locked-cpmm')
-    ?.findings?.some((f) => Array.isArray(f.incomeKinds) && f.incomeKinds.includes('lp-fees'));
-  const modules = routes.modules.map((m) =>
-    fees && m.name === 'raydium-locked-cpmm' && m.route === 'inventory' ? {...m, route: 'owner-review'} : m
-  );
+  const rows = new Map((result.modules || []).map(m=>[m.name,m.findings]));
+  const modules = routes.modules.map(m => rows.has(m.name)
+    ? {...m,route:classifyModule(m.name,rows.get(m.name),true,expectedModules)} : m);
   return {
     ...routes,
     modules,

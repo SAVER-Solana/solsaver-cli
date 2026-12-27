@@ -249,3 +249,7 @@ standard website rates instead, without a volume discount.
 ## Contact
 
 [support@solsaver.site](mailto:support@solsaver.site) · [X](https://x.com/solana_saver) · [Telegram](https://t.me/SOLSAVERcommunity)
+
+CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
+An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
+Incomplete scans stay on hold. The bundled SDK version remains 0.19.0.

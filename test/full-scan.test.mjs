@@ -170,3 +170,18 @@ test('the plain report says what to do next and stays exact', async (t) => {
   assert.match(out, /https:\/\/solsaver\.site/);
   assert(!out.includes('private-finding'));
 });
+
+test('locked positions are inventory until LP fees are available, and incomplete scans stay on hold', async t => {
+  const {modules} = fixture(t);
+  const lock = modules['raydium-locked-cpmm'];
+  let result;
+  const read = async () => {
+    await runScan({wallet, json:true}, {isTTY:false}, line=>{result=JSON.parse(line)});
+    return result.modules.find(m=>m.name==='raydium-locked-cpmm').route;
+  };
+  assert.equal(await read(), 'inventory');
+  lock.findings = [{incomeKinds:['lp-fees']}];
+  assert.equal(await read(), 'owner-review');
+  lock.status = 'partial';
+  assert.equal(await read(), 'hold');
+});
