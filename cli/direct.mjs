@@ -5,7 +5,8 @@
 // server's word.
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
-import {VerifyError} from './verify.mjs';
+import {getTransactionDecoder} from '@solana/kit';
+import {encodeBase58, VerifyError} from './verify.mjs';
 
 const short = (/** @type {string} */ a) => a.slice(0, 4) + '…' + a.slice(-4);
 
@@ -48,6 +49,7 @@ export function stakeLine(row, sol) {
   if (row.state === 'failed')
     return '  ' + at + ' · not confirmed (' + row.reason + '). Run the same command again.';
   // Skipped: checked and not signed. Say why, since the next step depends on it.
+  if (row.reason === 'BELOW_MINIMUM') return '  ' + at + ' · below --min-net-sol after fees. Not signed.';
   if (row.reason === 'REVIEW_ON_SITE')
     return '  ' + at + ' · another stake authority or a lockup: withdraw it at https://solsaver.site.';
   if (row.reason === 'RECENT_BUFFER')
@@ -77,7 +79,7 @@ export function stakeLine(row, sol) {
  * @param {any} report the SDK scan of the keypair wallet
  * @param {any} signer the keypair signer
  * @param {{log: (line: string) => void, ask: (q: string) => Promise<string>, sol: (lamports: bigint) => string,
- *   kind?: 'stake-withdraw' | 'buffer-close', yes?: boolean, stake?: boolean, dryRun?: boolean, rpcUrl: string, maxFeeBps: number, fetcher?: typeof fetch, direct?: any,
+ *   minNetLamports?: bigint, journal?: any, kind?: 'stake-withdraw' | 'buffer-close', yes?: boolean, stake?: boolean, dryRun?: boolean, rpcUrl: string, maxFeeBps: number, fetcher?: typeof fetch, direct?: any,
  *   authorityKeys?: {mainnet?: string}, pinnedServiceWallet?: string, authorizationBytes?: Buffer,
  *   reviewLink?: () => Promise<{url: string} | null>}} io
  */
@@ -94,6 +96,8 @@ export async function claimOthers(
     dryRun,
     rpcUrl,
     maxFeeBps,
+    minNetLamports = 1n,
+    journal,
     fetcher = fetch,
     direct,
     authorityKeys = BULK_AUTHORITY_KEYS,
@@ -230,15 +234,19 @@ export async function claimOthers(
   }
   authorization ??= await authorize();
   try {
+    const policy = directPolicy(signer, rpcUrl, fetcher, minNetLamports, journal);
     return await claimDirect({
       report,
-      signer,
+      signer: policy.signer,
       kinds: [kind],
       rpc: rpcUrl,
       serviceWallet: authorization.serviceWallet,
       maxFeeBps: Math.min(maxFeeBps, authorization.maxFeeBps),
-      fetcher,
-      onStep: (/** @type {any} */ row) => log(stakeLine(row, sol))
+      fetcher: policy.fetcher,
+      onStep: (/** @type {any} */ row) => {
+        policy.finish(row);
+        log(stakeLine(row, sol));
+      }
     });
   } catch (error) {
     const code = /** @type {Error} */ (error).message;
@@ -256,4 +264,74 @@ export async function claimOthers(
       throw new VerifyError(words.refused + ' refused (' + code + '). That transaction was not signed.');
     throw error;
   }
+}
+
+// SDK 0.19.0 validates the exact wallet delta in its final simulation, but has no
+// beforeSign hook. Bind that same delta to the message, never to the scan estimate.
+// A changed RPC sequence or different message cannot pass this local policy.
+/** @param {any} signer @param {string} rpcUrl @param {typeof fetch} fetcher
+ * @param {bigint} minimum @param {any} journal */
+export function directPolicy(signer, rpcUrl, fetcher, minimum, journal) {
+  let before,
+    approved,
+    signature,
+    pending = false;
+  return {
+    fetcher: async (url, init) => {
+      if (url !== rpcUrl) {
+        if (journal && String(url).endsWith('/submit')) {
+          if (!signature || pending) throw new VerifyError('Missing local authorization.');
+          pending = true;
+          if (!String(url).startsWith('https://solsaver.site/api/scans/'))
+            throw Error('Unexpected submit endpoint.');
+          journal.save(String(url).slice('https://solsaver.site'.length, -7), signature);
+        }
+        return fetcher(url, init);
+      }
+      const {method, params} = JSON.parse(init.body);
+      const response = await fetcher(url, init);
+      if (method === 'getMultipleAccounts') {
+        approved = before = undefined;
+        if (params[0][0] === signer.address)
+          before = (await response.clone().json()).result?.value?.[0]?.lamports;
+      }
+      if (method === 'simulateTransaction') {
+        approved = undefined;
+        const sim = (await response.clone().json()).result?.value;
+        const after = sim?.accounts?.[0]?.lamports;
+        if (
+          sim?.err === null &&
+          params[1]?.accounts?.addresses?.[0] === signer.address &&
+          Number.isSafeInteger(before) &&
+          Number.isSafeInteger(after)
+        ) {
+          approved = {
+            bytes: Buffer.from(getTransactionDecoder().decode(Buffer.from(params[0], 'base64')).messageBytes),
+            net: BigInt(after) - BigInt(before)
+          };
+        }
+        before = undefined;
+      }
+      return response;
+    },
+    signer: {
+      address: signer.address,
+      async signTransactions(txs) {
+        const checked = approved;
+        approved = signature = undefined;
+        if (pending || txs.length !== 1 || !checked || !checked.bytes.equals(txs[0].messageBytes))
+          throw Error('SIMULATION_MISMATCH');
+        if (checked.net < minimum) throw Error('BELOW_MINIMUM');
+        const result = await signer.signTransactions(txs);
+        signature = encodeBase58(result[0][signer.address]);
+        return result;
+      }
+    },
+    finish(row) {
+      if (pending && row.state === 'settled' && row.signature === signature) {
+        journal.clear();
+        pending = false;
+      }
+    }
+  };
 }

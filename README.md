@@ -24,6 +24,10 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --every 6h --min-net-
 
 Every 6 hours it scans the wallet and claims when at least 0.01 SOL would reach you after fees. Each round runs the same checks before signing; a failed check stops it instead of retrying. Use a process manager (systemd, pm2, a container) to keep it running.
 
+The minimum applies to **each transaction**, including the last small batch. A low batch stops the job before signing. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers require a manual full scan.
+
+Use one host per wallet and persist `~/.solsaver/auto` privately across restarts. The timer saves the private status path and local signature before sending. If submission is uncertain, restart the same timer on the same host. It must see matching settlement and independent RPC finality before another round. A stale `.lock` directory after a crash requires confirming the previous process is gone before removing **only the empty lock directory**. Keep the receipt file. If a receipt expires or fails, stop and reconcile manually before resuming.
+
 Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://solsaver.site) instead. Never export a private key or seed phrase to use this tool.
 
 ## Operator · explicit single-use permissions
@@ -186,7 +190,7 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
-| `--min-net-sol <SOL>` | Skip a round unless at least this much reaches you after all fees |
+| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake and buffers |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever

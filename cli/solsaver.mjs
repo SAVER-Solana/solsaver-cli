@@ -18,6 +18,8 @@
  * --dry-run (check the first batch without signing).
  */
 import {readFile} from 'node:fs/promises';
+import {existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {createInterface} from 'node:readline/promises';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -36,7 +38,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.10.1';
+const VERSION = '1.11.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -257,7 +259,7 @@ export async function loadKeypair(file) {
   if (
     !Array.isArray(bytes) ||
     bytes.length !== 64 ||
-    bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)
+    bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
   )
     throw Error(KEYPAIR_ERROR);
   try {
@@ -476,6 +478,9 @@ export async function claim(
       if (Date.now() >= authorization.expiresAt)
         throw new VerifyError('The signed recipient authorization has expired.');
       if (stop) return;
+      const net = checked.grossLamports - checked.serviceLamports - simulation.networkFeeLamports;
+      if (options['min-net-sol'] !== undefined && net < lamportsFromSol(String(options['min-net-sol'])))
+        throw new VerifyError('Verified batch net is below --min-net-sol. Batch not signed.');
       if (options['dry-run']) {
         await call('/api/bulk/' + job + '/plans/' + plan.id + '/status');
         log(
@@ -535,6 +540,7 @@ export async function claim(
       if (stop) return;
       checkApproval();
       const base = '/api/bulk/' + job + '/plans/' + plan.id;
+      options.journal?.save(base, encodeBase58(signatures[summary.wallet]));
       let result = await call(base + '/submit', {transaction: signed});
       for (
         let n = 0;
@@ -551,12 +557,13 @@ export async function claim(
         const signature = encodeBase58(signatures[summary.wallet]);
         if (result.signature !== signature)
           throw new VerifyError('Receipt signature mismatch. Check job status.');
-        if (options.beforeSign) {
+        if (options.beforeSign || options.journal) {
           const status = (await rpc('getSignatureStatuses', [[signature], {searchTransactionHistory: true}]))
             ?.value?.[0];
           if (status?.confirmationStatus !== 'finalized' || status.err !== null)
             throw new VerifyError('Independent finality could not be established.');
         }
+        options.journal?.clear();
         errors = 0;
         totals.accounts += plan.accounts.length;
         totals.net += BigInt(plan.customerNetLamports);
@@ -577,7 +584,8 @@ export async function claim(
         throw Error('A submitted batch is unresolved. Check its status before continuing.');
       } else {
         totals.failed++;
-        if (options.beforeSign) throw Error('Automatic recovery stopped after a failed batch. Check status.');
+        if (options.beforeSign || options.journal)
+          throw Error('Automatic recovery stopped after a failed batch. Check status.');
         log(
           '[' +
             (next.index + 1) +
@@ -592,7 +600,7 @@ export async function claim(
       }
     }
   }
-  if ((options.beforeSign || options.beforeSubmit) && parallel !== 1)
+  if ((options.beforeSign || options.beforeSubmit || options.journal) && parallel !== 1)
     throw new VerifyError('Local recovery policy requires sequential execution.');
   const workers = Array.from({length: parallel}, worker);
   try {
@@ -683,16 +691,16 @@ export function exitCode(final) {
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
   if (final?.dryRun || final?.nothingToClaim)
-    return stake.some(r => r.state !== 'settled') || final?.stakeError || final?.bufferError
+    return stake.some((r) => r.state !== 'settled') || final?.stakeError || final?.bufferError
       ? EXIT_CODES.partial
       : EXIT_CODES.done;
   const states = final?.states || {},
     open = (states.pending || 0) + (states.prepared || 0) + (states.preparing || 0) + (states.submitted || 0);
   if (states.blocked || open) return EXIT_CODES.pending;
-  if (final?.failed?.transactions || final?.skipped || stake.some(r => r.state === 'failed'))
+  if (final?.failed?.transactions || final?.skipped || stake.some((r) => r.state === 'failed'))
     return EXIT_CODES.partial;
   // Stake checked but not withdrawn (a lockup, a changed account, a failed read) is still there.
-  if (stake.some(r => r.state === 'skipped') || final?.stakeError || final?.bufferError)
+  if (stake.some((r) => r.state === 'skipped') || final?.stakeError || final?.bufferError)
     return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
@@ -728,6 +736,7 @@ Common options
 
 More
   claim <code> --keypair <file>    Continue a claim started on solsaver.site.
+  claim --min-net-sol <SOL>       Minimum after fees per transaction, including stake and buffers.
   claim --parallel <1-8>           Transactions in flight at once (default 4).
   claim --keypair <file> --yes --every 6h --min-net-sol 0.01
                                    Bots: claim automatically, again every 6 hours.
@@ -752,103 +761,177 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
     throw Error(
       'Pass your wallet keypair file: claim --keypair ~/.config/solana/id.json. Using Phantom or another wallet app? Claim at https://solsaver.site instead.'
     );
-  const signer = await loadKeypair(String(options.keypair)),
-    found = /** @type {{report?: any}} */ ({}),
-    job = await findJob(signer.address, {
-      maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
-      minNetLamports: options['min-net-sol'] ? lamportsFromSol(String(options['min-net-sol'])) : 1n,
-      log,
-      sol,
-      sdk,
-      keep: found
-    });
-  let result;
-  if (job) {
-    // Private, so only on a terminal: enough to check or continue this claim after an interruption.
-    if (process.stderr.isTTY && !options['dry-run'])
-      process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
-    result = await run({...options, job, signer}, {log, ask});
-  }
-  // Then the stake, with its own question and its own checks, whatever the token claim found.
-  let stake = [],
-    stakeError;
-  const common = {
-    log,
-    ask,
-    sol: lamports => sol(lamports),
-    yes: options.yes === true,
-    dryRun: options['dry-run'] === true,
-    rpcUrl: String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com'),
-    maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
-    ...(options['service-wallet'] !== undefined
-      ? {pinnedServiceWallet: String(options['service-wallet'])}
-      : {}),
-    ...(options['recipient-authorization']
-      ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
-      : {}),
-    ...(fetcher ? {fetcher} : {}),
-    ...(direct ? {direct} : {})
-  };
-  try {
-    stake = await claimOthers(found.report, signer, {...common, stake: options.stake === true});
-  } catch (error) {
-    // Nothing claimed yet: the error stands as before. After a token claim it must not hide that
-    // claim, so it is reported beside it, and a refused check still ends with its own exit code.
-    if (!result) throw error;
-    stakeError = /** @type {Error} */ (error);
-    log('Stake step stopped: ' + stakeError.message);
-  }
-  const settled = stake.filter((/** @type {any} */ r) => r.state === 'settled').length;
-  if (!result)
-    result = settled
-      ? {complete: true, wallet: signer.address}
-      : {nothingToClaim: true, complete: true, wallet: signer.address};
-  if (stake.length) result = {...result, stake};
-  if (stakeError)
-    result = {
-      ...result,
-      stakeError: stakeError.message,
-      ...(stakeError instanceof VerifyError ? {refused: true} : {})
-    };
-  // Last, everything else: the full check. An automatic round leaves it out to stay fast, and a
-  // dry run, which signs nothing, leaves it out too: it starts with a signed proof.
-  if (!options.auto && !options['dry-run'] && !stakeError) {
-    const full = /** @type {{report?: any}} */ ({}),
-      others = await reportOthers(signer.address, signer, {
+  const signer = await loadKeypair(String(options.keypair));
+  const rpcUrl = String(options.rpc || process.env.SOLSAVER_RPC || 'https://api.mainnet-beta.solana.com');
+  const execute = async (journal) => {
+    const found = /** @type {{report?: any}} */ ({}),
+      job = await findJob(signer.address, {
+        maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+        minNetLamports: options['min-net-sol'] ? lamportsFromSol(String(options['min-net-sol'])) : 1n,
         log,
+        sol,
         sdk,
-        interactive: process.stderr.isTTY === true && options.json !== true,
-        keep: full
+        keep: found
       });
-    if (others) result = {...result, fullScan: others};
-    // Leftover deploy buffers show up only in that full check: their own question, their own checks.
+    let result;
+    if (job) {
+      // Private, so only on a terminal: enough to check or continue this claim after an interruption.
+      if (process.stderr.isTTY && !options['dry-run'])
+        process.stderr.write('Private claim code (valid 48 hours): ' + job + '\n');
+      result = await run({...options, job, signer, ...(journal ? {journal, parallel: 1} : {})}, {log, ask});
+      if (!options['dry-run'] && (exitCode(result) === EXIT_CODES.pending || result?.refused)) return result;
+    }
+    // Then the stake, with its own question and its own checks, whatever the token claim found.
+    let stake = [],
+      stakeError;
+    const common = {
+      log,
+      ask,
+      sol: (lamports) => sol(lamports),
+      yes: options.yes === true,
+      dryRun: options['dry-run'] === true,
+      rpcUrl,
+      journal,
+      minNetLamports: options['min-net-sol'] ? lamportsFromSol(String(options['min-net-sol'])) : 1n,
+      maxFeeBps: feeCapBps(options['max-fee-percent'] ?? 10),
+      ...(options['service-wallet'] !== undefined
+        ? {pinnedServiceWallet: String(options['service-wallet'])}
+        : {}),
+      ...(options['recipient-authorization']
+        ? {authorizationBytes: await readFile(String(options['recipient-authorization']))}
+        : {}),
+      ...(fetcher ? {fetcher} : {}),
+      ...(direct ? {direct} : {})
+    };
     try {
-      const buffers = await claimOthers(full.report, signer, {
-        ...common,
-        kind: 'buffer-close',
-        stake: options.buffers === true,
-        // The rate is shown and answered for by itself. A cap given on the command line still holds.
-        maxFeeBps: options['max-fee-percent'] === undefined ? 2000 : common.maxFeeBps,
-        ...(process.stderr.isTTY === true && options.json !== true
-          ? {reviewLink: () => full.report.createReviewLink()}
-          : {})
-      });
-      if (buffers.length) {
-        const closed = buffers.some((/** @type {any} */ r) => r.state === 'settled');
-        result = {...result, buffers};
-        if (closed && result.nothingToClaim) result = {...result, nothingToClaim: undefined};
-      }
+      stake = await claimOthers(found.report, signer, {...common, stake: options.stake === true});
     } catch (error) {
-      // What was claimed before this step stands; a refused check keeps its own exit code.
-      log('Buffer step stopped: ' + /** @type {Error} */ (error).message);
+      // Nothing claimed yet: the error stands as before. After a token claim it must not hide that
+      // claim, so it is reported beside it, and a refused check still ends with its own exit code.
+      if (!result) throw error;
+      stakeError = /** @type {Error} */ (error);
+      log('Stake step stopped: ' + stakeError.message);
+    }
+    const settled = stake.filter((/** @type {any} */ r) => r.state === 'settled').length;
+    if (!result)
+      result = settled
+        ? {complete: true, wallet: signer.address}
+        : {nothingToClaim: true, complete: true, wallet: signer.address};
+    if (stake.length) result = {...result, stake};
+    if (stakeError)
       result = {
         ...result,
-        bufferError: /** @type {Error} */ (error).message,
-        ...(error instanceof VerifyError ? {refused: true} : {})
+        stakeError: stakeError.message,
+        ...(stakeError instanceof VerifyError ? {refused: true} : {})
       };
+    // Last, everything else: the full check. An automatic round leaves it out to stay fast, and a
+    // dry run, which signs nothing, leaves it out too: it starts with a signed proof.
+    if (!options.auto && !options['dry-run'] && !stakeError && !stake.some((r) => r.state === 'pending')) {
+      const full = /** @type {{report?: any}} */ ({}),
+        others = await reportOthers(signer.address, signer, {
+          log,
+          sdk,
+          interactive: process.stderr.isTTY === true && options.json !== true,
+          keep: full
+        });
+      if (others) result = {...result, fullScan: others};
+      // Leftover deploy buffers show up only in that full check: their own question, their own checks.
+      try {
+        const buffers = await claimOthers(full.report, signer, {
+          ...common,
+          kind: 'buffer-close',
+          stake: options.buffers === true,
+          // The rate is shown and answered for by itself. A cap given on the command line still holds.
+          maxFeeBps: options['max-fee-percent'] === undefined ? 2000 : common.maxFeeBps,
+          ...(process.stderr.isTTY === true && options.json !== true
+            ? {reviewLink: () => full.report.createReviewLink()}
+            : {})
+        });
+        if (buffers.length) {
+          const closed = buffers.some((/** @type {any} */ r) => r.state === 'settled');
+          result = {...result, buffers};
+          if (closed && result.nothingToClaim) result = {...result, nothingToClaim: undefined};
+        }
+      } catch (error) {
+        // What was claimed before this step stands; a refused check keeps its own exit code.
+        log('Buffer step stopped: ' + /** @type {Error} */ (error).message);
+        result = {
+          ...result,
+          bufferError: /** @type {Error} */ (error).message,
+          ...(error instanceof VerifyError ? {refused: true} : {})
+        };
+      }
     }
+    return result;
+  };
+  return options.auto ? guardedRound(signer.address, rpcUrl, execute, fetcher) : execute(undefined);
+}
+
+// Private, local to one wallet and one host. Never persist a key, wire transaction or RPC URL.
+// An interrupted write, stale lock or unreadable receipt blocks signing rather than starting over.
+export async function guardedRound(
+  wallet,
+  rpcUrl,
+  run,
+  fetcher = fetch,
+  dir = join(homedir(), '.solsaver', 'auto')
+) {
+  if (!validAddress(wallet)) throw new VerifyError('Invalid timer wallet.');
+  mkdirSync(dir, {recursive: true, mode: 0o700});
+  const file = join(dir, wallet + '.json'),
+    lock = file + '.lock';
+  try {
+    mkdirSync(lock, {mode: 0o700});
+  } catch {
+    throw new VerifyError('Automatic wallet locked. Check the previous process before removing ' + lock);
   }
-  return result;
+  const validPath = (path) =>
+    typeof path === 'string' && /^\/api\/(bulk|scans)\/[a-f0-9]{48}\/plans\/[a-f0-9]{48}$/.test(path);
+  const journal = {
+    save(path, signature) {
+      if (
+        !validPath(path) ||
+        typeof signature !== 'string' ||
+        !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)
+      )
+        throw new VerifyError('Invalid pending receipt.');
+      writeFileSync(file, JSON.stringify({path, signature}), {flag: 'wx', mode: 0o600, flush: true});
+    },
+    clear() {
+      unlinkSync(file);
+    }
+  };
+  try {
+    if (existsSync(file)) {
+      const {path, signature} = JSON.parse(readFileSync(file, 'utf8'));
+      if (
+        !validPath(path) ||
+        typeof signature !== 'string' ||
+        !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)
+      )
+        throw new VerifyError('Invalid pending receipt. Check ' + file);
+      const receipt = await api('https://solsaver.site', fetcher)(path + '/status');
+      if (
+        receipt.signature !== signature ||
+        receipt.status !== 'finalized' ||
+        receipt.settlement?.matched !== true
+      )
+        throw new VerifyError('Previous receipt unresolved. Check signature ' + signature);
+      const rpc = jsonRpc(rpcUrl, fetcher);
+      if ((await rpc('getGenesisHash', [])) !== GENESIS.mainnet) throw new VerifyError('Wrong network.');
+      const status = (await rpc('getSignatureStatuses', [[signature], {searchTransactionHistory: true}]))
+        ?.value?.[0];
+      if (status?.confirmationStatus !== 'finalized' || status.err !== null)
+        throw new VerifyError('Independent finality pending for ' + signature);
+      journal.clear();
+    }
+    return await run(journal);
+  } finally {
+    const outstanding = existsSync(file);
+    rmdirSync(lock);
+    if (outstanding)
+      throw new VerifyError('Automatic claims stopped. Re-run to reconcile the private receipt in ' + file);
+  }
 }
 
 /**
@@ -859,7 +942,7 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
  */
 export async function autoClaim(
   options,
-  {log, ask, run = claimWallet, sleep = ms => new Promise(r => setTimeout(r, ms)), rounds = Infinity}
+  {log, ask, run = claimWallet, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), rounds = Infinity}
 ) {
   if (options.job) throw Error('--every claims the keypair wallet; leave out --job.');
   if (!options.yes || options['dry-run'])
@@ -879,6 +962,10 @@ export async function autoClaim(
       // A refused check in the stake step after a token claim comes back in the result: it stops
       // the timer exactly like one thrown before anything was claimed.
       if (result?.refused) throw new VerifyError(result.stakeError);
+      if (exitCode(result) === EXIT_CODES.pending) {
+        log('Automatic claims stopped. Reconcile outstanding transactions before continuing.');
+        return EXIT_CODES.pending;
+      }
       if (!result?.nothingToClaim) {
         const code = exitCode(result);
         log('Round ' + round + ' finished with exit code ' + code + '.');
@@ -906,7 +993,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(VERSION);
     return EXIT_CODES.done;
   }
-  if (!argv.length || argv.some(a => a === '--help' || a === '-h') || argv[0] === 'help') {
+  if (!argv.length || argv.some((a) => a === '--help' || a === '-h') || argv[0] === 'help') {
     console.log(HELP);
     return EXIT_CODES.done;
   }
@@ -918,7 +1005,7 @@ export async function main(argv = process.argv.slice(2)) {
     );
   const {command, options} = parseArgs(argv);
   if (command === 'modules') {
-    if (Object.keys(options).some(k => k !== 'json')) throw Error('Use modules [--json].');
+    if (Object.keys(options).some((k) => k !== 'json')) throw Error('Use modules [--json].');
     const {expectedModules} = await import('solsaver-sdk');
     console.log(options.json ? JSON.stringify(expectedModules) : expectedModules.join('\n'));
     return 0;
@@ -934,7 +1021,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (options.every)
     return autoClaim(options, {
       log,
-      ask: question => askLine(question, json ? process.stderr : process.stdout)
+      ask: (question) => askLine(question, json ? process.stderr : process.stdout)
     });
   let result;
   if (command === 'status') {
@@ -945,7 +1032,7 @@ export async function main(argv = process.argv.slice(2)) {
   } else
     result = await (options.job ? claim : claimWallet)(options, {
       log,
-      ask: question => askLine(question, json ? process.stderr : process.stdout)
+      ask: (question) => askLine(question, json ? process.stderr : process.stdout)
     });
   const code = exitCode(result);
   if (json || command === 'status')
@@ -955,10 +1042,10 @@ export async function main(argv = process.argv.slice(2)) {
 
 if (process.argv[1] && /solsaver(-cli)?\.(m?js|cjs)$/.test(process.argv[1]))
   main()
-    .then(code => {
+    .then((code) => {
       process.exitCode = code;
     })
-    .catch(error => {
+    .catch((error) => {
       const code = error instanceof VerifyError ? EXIT_CODES.refused : EXIT_CODES.error;
       if (process.argv.includes('--json'))
         console.log(JSON.stringify({exitCode: code, error: error.message}));

@@ -326,6 +326,11 @@ test('automation guard receives independently verified amounts and can refuse be
       ),
       /Local recovery policy refused/
     );
+    await assert.rejects(claim({
+      ...auth.options, job: 'a'.repeat(48), keypair:'memory',
+      signer:{address:v.operator, signTransactions(){ signs++; throw Error('unexpected'); }},
+      rpc:'https://rpc.test', yes:true, parallel:1, 'min-net-sol':'1000'
+    }, {fetcher:site,log:()=>{},authorityKeys:{mainnet:auth.authorityKey}}), /below --min-net-sol/);
     const changing = {address: v.operator, signTransactions() { signs++; throw Error('unexpected'); }};
     await assert.rejects(claim({
       ...auth.options, job: 'a'.repeat(48), keypair: 'memory', signer: changing,
@@ -349,4 +354,82 @@ test('one lamport stays visible and partial results never promise full recovery'
   assert.match(text, /0\.000000001 SOL to you/);
   assert.match(text, /1\.000000001 SOL service share/);
   assert.doesNotMatch(text, /Everything is claimed/);
+});
+
+import {autoClaim, guardedRound} from '../cli/solsaver.mjs';
+import {directPolicy} from '../cli/direct.mjs';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+test('a pending round stops the timer even with no token claim', async () => {
+  for (const result of [{states:{submitted:1}}, {nothingToClaim:true,stake:[{state:'pending'}]}]) {
+    let rounds = 0;
+    const code = await autoClaim({every:'1h',yes:true}, {
+      log(){}, rounds:3, sleep:async()=>{}, run:async()=>{ rounds++; return result; }
+    });
+    assert.equal(code,3);
+    assert.equal(rounds,1);
+  }
+});
+
+test('direct signing checks actual wallet delta, exact message and one-time use', async () => {
+  let signs = 0;
+  const signer = {address:v.operator, async signTransactions(){
+    signs++;
+    return [{[v.operator]:new Uint8Array(64)}];
+  }};
+  const rpc = 'https://rpc.test';
+  const tx = getTransactionDecoder().decode(bytes(v.good.wire));
+  const policy = directPolicy(signer,rpc,async (_,init) =>
+    Response.json({result:{value:JSON.parse(init.body).method === 'getMultipleAccounts'
+      ? [{lamports:100}] : {err:null,accounts:[{lamports:150}]}}}),51n);
+  const simulate = async p => {
+    await p.fetcher(rpc,{body:JSON.stringify({method:'getMultipleAccounts',params:[[v.operator]]})});
+    await p.fetcher(rpc,{body:JSON.stringify({method:'simulateTransaction',
+      params:[v.good.wire,{accounts:{addresses:[v.operator]}}]})});
+  };
+  await simulate(policy);
+  await assert.rejects(policy.signer.signTransactions([tx]),/BELOW_MINIMUM/);
+  assert.equal(signs,0);
+  const equal = directPolicy(signer,rpc,async (_,init) =>
+    Response.json({result:{value:JSON.parse(init.body).method === 'getMultipleAccounts'
+      ? [{lamports:100}] : {err:null,accounts:[{lamports:150}]}}}),50n);
+  await simulate(equal);
+  await assert.rejects(equal.signer.signTransactions([{messageBytes:Buffer.alloc(2)}]),/SIMULATION_MISMATCH/);
+  await simulate(equal);
+  await equal.signer.signTransactions([tx]);
+  await assert.rejects(equal.signer.signTransactions([tx]),/SIMULATION_MISMATCH/);
+  assert.equal(signs,1);
+});
+
+test('restart requires matching settlement and independent finalized signature for bulk and direct', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'saver-auto-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const signature = '2'.repeat(88);
+  let matched = false, finalized = false, calls = 0;
+  const fetcher = async (url,init) => {
+    if (url.endsWith('/status')) return Response.json({signature,status:'finalized',settlement:{matched}});
+    const {method,params} = JSON.parse(init.body);
+    if (method === 'getGenesisHash') return Response.json({result:'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'});
+    assert.equal(params[0][0],signature);
+    return Response.json({result:{value:[{confirmationStatus:finalized?'finalized':'confirmed',err:null}]}});
+  };
+  const round = (fn=()=>{calls++;}) => guardedRound(v.operator,'https://rpc.test',fn,fetcher,dir);
+  for (const route of ['bulk','scans']) {
+    matched = finalized = false;
+    calls = 0;
+    await assert.rejects(round(async j=>{
+      await assert.rejects(round(),/locked/);
+      j.save('/api/'+route+'/'+'a'.repeat(48)+'/plans/'+'b'.repeat(48),signature);
+      throw Error('connection lost');
+    }),/reconcile/);
+    await assert.rejects(round(),/reconcile/);
+    matched = true;
+    await assert.rejects(round(),/reconcile/);
+    assert.equal(calls,0);
+    finalized = true;
+    await round();
+    assert.equal(calls,1);
+  }
 });

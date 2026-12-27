@@ -11,10 +11,26 @@ function amount(lamports) {
       .replace(/0{1,3}$/, '')
   );
 }
+// Older SDKs report all locked CPMM positions as inventory, including fee keys.
+function reviewRoutes(result) {
+  const routes = result.routes;
+  if (!routes.complete) return routes;
+  const fees = result.modules
+    ?.find((m) => m.name === 'raydium-locked-cpmm')
+    ?.findings?.some((f) => Array.isArray(f.incomeKinds) && f.incomeKinds.includes('lp-fees'));
+  const modules = routes.modules.map((m) =>
+    fees && m.name === 'raydium-locked-cpmm' && m.route === 'inventory' ? {...m, route: 'owner-review'} : m
+  );
+  return {
+    ...routes,
+    modules,
+    ownerReview: routes.ownerReview || modules.some((m) => m.route === 'owner-review')
+  };
+}
 export async function runScan(options, terminal = process.stderr, output = console.log) {
   if (
     Object.keys(options).some(
-      k => !['wallet', 'json', 'review', 'quote', 'max-fee-percent', 'min-net-lamports'].includes(k)
+      (k) => !['wallet', 'json', 'review', 'quote', 'max-fee-percent', 'min-net-lamports'].includes(k)
     )
   )
     throw Error('Scan accepts a public --wallet address only. Never supply a keypair.');
@@ -52,7 +68,7 @@ export async function runScan(options, terminal = process.stderr, output = conso
   } catch (error) {
     throw friendly(error);
   }
-  const routes = result.routes;
+  const routes = reviewRoutes(result);
   const summary = {
     ...routes,
     bulk: result.recoverySummary,
@@ -60,11 +76,11 @@ export async function runScan(options, terminal = process.stderr, output = conso
   };
   if (options.json) output(JSON.stringify(summary));
   else if (!routes.complete) {
-    const missing = routes.modules.filter(m => m.status !== 'complete');
+    const missing = routes.modules.filter((m) => m.status !== 'complete');
     output('Incomplete scan. Do not act on this report.');
     output(
       'Not finished: ' +
-        (missing.length ? missing.map(m => m.name).join(', ') : 'history or account check') +
+        (missing.length ? missing.map((m) => m.name).join(', ') : 'history or account check') +
         '. Run the same command again.'
     );
   } else {
@@ -88,12 +104,12 @@ export async function runScan(options, terminal = process.stderr, output = conso
             (accounts === 1 ? ' token account.' : ' token accounts.')
         : 'No empty token accounts or excess rent to claim.'
     );
-    const review = routes.modules.filter(m => m.route === 'owner-review'),
-      inventory = routes.modules.filter(m => m.route === 'inventory');
+    const review = routes.modules.filter((m) => m.route === 'owner-review'),
+      inventory = routes.modules.filter((m) => m.route === 'inventory');
     if (review.length || routes.historyRows || routes.nonceRows) {
       output('Worth a review (may or may not pay out):');
       for (const m of review) output('  ' + m.name + '  ' + m.findings);
-      if (review.some(m => m.name === 'vote-withdraw-authority'))
+      if (review.some((m) => m.name === 'vote-withdraw-authority'))
         output(
           '  Retired validator: the withdraw authority can take out the whole vote-account balance at https://solsaver.site (key file: see operator, vote-withdraw).'
         );
@@ -101,7 +117,7 @@ export async function runScan(options, terminal = process.stderr, output = conso
       if (routes.historyRows) output('  history rows  ' + routes.historyRows);
     }
     if (inventory.length)
-      output('Holdings, nothing to claim: ' + inventory.map(m => m.name + ' ' + m.findings).join(', '));
+      output('Other holdings: ' + inventory.map((m) => m.name + ' ' + m.findings).join(', '));
     output('');
     if (accounts || summary.stakeLamports > 0n)
       output('Claim with the wallet file on this computer:  claim --keypair <file>');
@@ -253,7 +269,7 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
   keep.report = result;
   // Buffers this client can close itself are offered on their own, right after this list.
   const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close');
-  const routes = result.routes,
+  const routes = reviewRoutes(result),
     review = routes.modules.filter(
       (/** @type {any} */ m) => m.route === 'owner-review' && !(direct && m.name === 'program-buffers')
     );
