@@ -362,7 +362,7 @@ export async function claim(
     pollMs = Math.max(10, Number(options['poll-ms'] ?? 2000));
   if (!Number.isSafeInteger(maxBps) || maxBps < 0 || maxBps > 10000)
     throw Error('Invalid maximum fee percentage.');
-  if (!Number.isSafeInteger(parallel) || !Number.isFinite(pollMs))
+  if (!Number.isSafeInteger(parallel) || !Number.isSafeInteger(pollMs) || pollMs > 2_147_483_647)
     throw Error('Invalid parallel or polling setting.');
   if ((await rpc('getGenesisHash', [])) !== GENESIS[cluster])
     throw Error('The operator RPC is on the wrong cluster.');
@@ -985,7 +985,10 @@ export async function autoClaim(
     }
     if (round < rounds) {
       log('Next check in ' + options.every + '.');
-      await sleep(every);
+      // Node reduces delays above the signed 32-bit limit to one millisecond.
+      const maxDelay = 2_147_483_647;
+      for (let remaining = every; remaining > 0; remaining -= maxDelay)
+        await sleep(Math.min(remaining, maxDelay));
     }
   }
   return EXIT_CODES.done;

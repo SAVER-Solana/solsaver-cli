@@ -179,3 +179,18 @@ test('a minimum net skips a small round instead of failing', async () => {
     null,
   );
 });
+
+test('long claim intervals never overflow a Node timer or start an extra round', async () => {
+  const {autoClaim, intervalMs} = await import('../cli/solsaver.mjs');
+  for (const every of ['10m', '24d', '25d', '720h', '30d']) {
+    const events = [];
+    await autoClaim({every, yes: true}, {
+      rounds: 2, log() {}, ask: async () => '',
+      run: async () => {events.push('claim'); return {nothingToClaim: true};},
+      sleep: async ms => {assert(ms > 0 && ms <= 2_147_483_647); events.push(ms);}
+    });
+    assert.equal(events.shift(), 'claim');
+    assert.equal(events.pop(), 'claim');
+    assert.equal(events.reduce((sum, ms) => sum + ms, 0), intervalMs(every));
+  }
+});
