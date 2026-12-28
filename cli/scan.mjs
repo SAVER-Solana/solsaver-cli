@@ -70,6 +70,8 @@ export async function runScan(options, terminal = process.stderr, output = conso
   const summary = {
     ...routes,
     bulk: result.recoverySummary,
+    stakeLamports: result.stakeLamports.toString(),
+    stakeAccounts: result.stakeAccounts,
     exitCode: routes.complete ? 0 : 2
   };
   if (options.json) output(JSON.stringify(summary));
@@ -85,9 +87,9 @@ export async function runScan(options, terminal = process.stderr, output = conso
     const {bulkCandidateAccounts: accounts, bulkGrossLamports: gross} = summary.bulk;
     output('Full scan complete: all ' + routes.modules.length + ' sources checked.');
     output('');
-    if (summary.stakeLamports > 0n)
+    if (result.stakeLamports > 0n)
       output(
-        'Deactivated stake: about ' +
+        'Withdrawable SOL from stake accounts before fees: about ' +
           amount(summary.stakeLamports) +
           ' SOL in ' +
           summary.stakeAccounts +
@@ -117,9 +119,9 @@ export async function runScan(options, terminal = process.stderr, output = conso
     if (inventory.length)
       output('Other holdings: ' + inventory.map((m) => m.name + ' ' + m.findings).join(', '));
     output('');
-    if (accounts || summary.stakeLamports > 0n)
+    if (accounts || result.claims.some((claim) => claim.kind === 'stake-withdraw'))
       output('Claim with the wallet file on this computer:  claim --keypair <file>');
-    if (accounts || review.length || routes.nonceRows || routes.historyRows)
+    if (routes.ownerReview || result.stakeLamports > 0n)
       output('Or review and claim with a wallet app:        https://solsaver.site');
   }
   if (!routes.complete) return 2;

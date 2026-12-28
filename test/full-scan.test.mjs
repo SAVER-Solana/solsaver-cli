@@ -185,3 +185,24 @@ test('locked positions are inventory until LP fees are available, and incomplete
   lock.status = 'partial';
   assert.equal(await read(), 'hold');
 });
+
+test('stake-only scans show exact amounts without suggesting CLI withdrawal of active stake', async (t) => {
+  const { modules } = fixture(t);
+  const stake = modules['stake-withdraw-authority'];
+  stake.findings = [{ account: wallet, lamports: 1234567891, excessLamports: 1000001 }];
+  const lines = [];
+  const scan = json => runScan({wallet, json}, {isTTY:false}, line => lines.push(line));
+  await scan(true);
+  const result = JSON.parse(lines.pop());
+  assert.equal(result.stakeLamports, '1000001');
+  assert.equal(result.stakeAccounts, 1);
+  assert.equal(result.bulk.bulkGrossLamports, '0');
+  await scan(false);
+  assert.match(lines.join(' '), /0\.001000001 SOL/);
+  assert.doesNotMatch(lines.join(' '), /claim --keypair/);
+  stake.findings = [{ account: wallet, lamports: 1234567891, withdrawable: true }];
+  lines.length = 0;
+  await scan(false);
+  assert.match(lines.join(' '), /1\.234567891 SOL/);
+  assert.match(lines.join(' '), /claim --keypair/);
+});
