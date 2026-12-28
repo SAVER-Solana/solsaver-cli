@@ -555,6 +555,14 @@ export async function claim(
       totals.transactions++;
       if (result.status === 'finalized' && result.settlement?.matched === true) {
         const signature = encodeBase58(signatures[summary.wallet]);
+        const {net: received, serviceFee} = result.settlement;
+        if (
+          !Number.isSafeInteger(received) ||
+          !Number.isSafeInteger(serviceFee) ||
+          BigInt(serviceFee) !== checked.serviceLamports ||
+          BigInt(received) !== checked.grossLamports - checked.serviceLamports - simulation.networkFeeLamports
+        )
+          throw new VerifyError('Final amounts differ from the verified batch. Check job status.');
         if (result.signature !== signature)
           throw new VerifyError('Receipt signature mismatch. Check job status.');
         if (options.beforeSign || options.journal) {
@@ -566,8 +574,8 @@ export async function claim(
         options.journal?.clear();
         errors = 0;
         totals.accounts += plan.accounts.length;
-        totals.net += BigInt(plan.customerNetLamports);
-        totals.service += BigInt(plan.serviceFeeLamports);
+        totals.net += BigInt(received);
+        totals.service += BigInt(serviceFee);
         log(
           '[' +
             String(next.index + 1).padStart(String(next.batches).length) +
@@ -576,7 +584,7 @@ export async function claim(
             '] ' +
             plan.accounts.length +
             ' accounts · +' +
-            sol(plan.customerNetLamports) +
+            sol(received) +
             ' · ' +
             (result.signature || '')
         );
