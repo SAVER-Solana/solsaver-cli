@@ -32,7 +32,7 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.19.0 operator. Check all 41 modules offline first.
+The CLI download bundles the SDK 0.20.0 operator. Check all 41 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -252,4 +252,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version remains 0.19.0.
+Incomplete scans stay on hold. The bundled SDK version remains 0.20.0.
