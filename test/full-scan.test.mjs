@@ -5,7 +5,7 @@ import { runScan, reportOthers } from '../cli/scan.mjs';
 import { main } from '../cli/solsaver.mjs';
 const wallet = '11111111111111111111111111111111',
   id = 'b'.repeat(48);
-function fixture(t) {
+function fixture(t, accounts = []) {
   const modules = Object.fromEntries(
     expectedModules.map((name) => [
       name,
@@ -24,7 +24,7 @@ function fixture(t) {
       wallet,
       id,
       quickStatus: 'complete',
-      quick: { wallet, complete: true, accounts: [] },
+      quick: { wallet, complete: true, accounts },
       deepStatus: 'complete',
       history: { status: 'complete', nonces: [], findings: [], errors: [] },
       protocols: { status: 'complete', modules },
@@ -225,4 +225,25 @@ test('a partial follow-up scan cannot offer buffer closure or create a review li
   assert.equal((await run()).complete, true);
   assert.equal(keep.report, result);
   assert.equal(links, 1);
+});
+
+test('web-only token actions stay visible without inflating bulk or leaking addresses', async t => {
+  const {modules} = fixture(t, [
+    {account: wallet, status:'candidate', lamports:500, tokenOwnerMatches:false, closeAuthorityMatches:true},
+    {account:'So11111111111111111111111111111111111111112', status:'review', harvestable:true, closureBlocked:true, lamports:500}
+  ]);
+  for (const m of Object.values(modules)) m.findings = [];
+  const lines = [];
+  const scan = json => runScan({wallet,json}, {isTTY:false}, line=>lines.push(line));
+  await scan(true);
+  const summary = JSON.parse(lines.pop());
+  assert.equal(summary.closeOnlyReviewAccounts,1);
+  assert.equal(summary.withheldReviewAccounts,1);
+  assert.equal(summary.bulk.bulkGrossLamports,'0');
+  await scan(false);
+  assert.match(lines.join(' '), /Close authority only.*Token-2022.*--review/);
+  assert.doesNotMatch(lines.join(' '), /claim --keypair|111111111/);
+  modules['program-buffers'].findings = [{account:wallet,lamports:500}];
+  await scan(false);
+  assert.match(lines.join(' '), /claim --keypair/);
 });

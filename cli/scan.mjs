@@ -25,6 +25,17 @@ function reviewRoutes(result) {
     ownerReview: routes.ownerReview || modules.some((m) => m.route === 'owner-review')
   };
 }
+function webCounts(result) {
+  return {
+    closeOnlyReviewAccounts: result.closeOnlyReviewAccounts ?? 0,
+    withheldReviewAccounts: result.withheldReviewAccounts ?? 0
+  };
+}
+function showWebAccounts(result, log) {
+  const {closeOnlyReviewAccounts, withheldReviewAccounts} = webCounts(result);
+  if (closeOnlyReviewAccounts) log('  Close authority only (wallet review): ' + closeOnlyReviewAccounts);
+  if (withheldReviewAccounts) log('  Token-2022 with withheld fees (may overlap with excess rent): ' + withheldReviewAccounts);
+}
 export async function runScan(options, terminal = process.stderr, output = console.log) {
   if (
     Object.keys(options).some(
@@ -69,6 +80,7 @@ export async function runScan(options, terminal = process.stderr, output = conso
   const routes = reviewRoutes(result);
   const summary = {
     ...routes,
+    ...webCounts(result),
     bulk: result.recoverySummary,
     stakeLamports: result.stakeLamports.toString(),
     stakeAccounts: result.stakeAccounts,
@@ -102,12 +114,13 @@ export async function runScan(options, terminal = process.stderr, output = conso
             ' SOL before fees, in ' +
             accounts +
             (accounts === 1 ? ' token account.' : ' token accounts.')
-        : 'No empty token accounts or excess rent to claim.'
+        : 'No empty token accounts or excess rent qualify for bulk recovery.'
     );
     const review = routes.modules.filter((m) => m.route === 'owner-review'),
       inventory = routes.modules.filter((m) => m.route === 'inventory');
-    if (review.length || routes.historyRows || routes.nonceRows) {
+    if (review.length || routes.historyRows || routes.nonceRows || result.closeOnlyReviewAccounts || result.withheldReviewAccounts) {
       output('Worth a review (may or may not pay out):');
+      showWebAccounts(result, output);
       for (const m of review) output('  ' + m.name + '  ' + m.findings);
       if (review.some((m) => m.name === 'vote-withdraw-authority'))
         output(
@@ -119,10 +132,10 @@ export async function runScan(options, terminal = process.stderr, output = conso
     if (inventory.length)
       output('Other holdings: ' + inventory.map((m) => m.name + ' ' + m.findings).join(', '));
     output('');
-    if (accounts || result.claims.some((claim) => claim.kind === 'stake-withdraw'))
+    if (accounts || result.claims.some((claim) => claim.kind === 'stake-withdraw' || claim.kind === 'buffer-close'))
       output('Claim with the wallet file on this computer:  claim --keypair <file>');
     if (routes.ownerReview || result.stakeLamports > 0n)
-      output('Or review and claim with a wallet app:        https://solsaver.site');
+      output('Review with a wallet app at https://solsaver.site or run scan <address> --review in a private terminal.');
   }
   if (!routes.complete) return 2;
   if (options.review) {
@@ -203,11 +216,8 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
           ' you can withdraw.'
       );
     if (!found.accounts) {
-      log(
-        report.claims?.length
-          ? 'No empty token accounts or excess rent.'
-          : 'Nothing to claim from the command line: no empty token accounts or excess rent. Other finds (nonce accounts, creator fees and more) are reviewed at https://solsaver.site.'
-      );
+      log('No token accounts qualify for bulk recovery. Review other findings at https://solsaver.site.');
+      showWebAccounts(report, log);
       return null;
     }
     log(
@@ -282,19 +292,24 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     return {complete: false, review: [], nonceAccounts: routes.nonceRows};
   }
   keep.report = result;
-  if (review.length || routes.nonceRows || routes.historyRows) {
+  if (review.length || routes.nonceRows || routes.historyRows || result.closeOnlyReviewAccounts || result.withheldReviewAccounts) {
     // Records, not amounts: only the review shows which of them can be claimed.
     log('Other sources hold records for this wallet. Not all can be claimed; a wallet app shows which:');
+    showWebAccounts(result, log);
+    if (routes.historyRows) log('  history rows  ' + routes.historyRows);
     for (const m of review) log('  ' + m.name + '  ' + m.findings);
     if (routes.nonceRows) log('  nonce accounts  ' + routes.nonceRows);
     if (interactive) {
       const link = await result.createReviewLink().catch(() => null);
       if (link) log('Private review link (one time, connect this wallet there): ' + link.url);
+      else log('Review them at https://solsaver.site.');
     } else log('Review them at https://solsaver.site.');
   } else if (routes.complete && !direct)
     log('Nothing else found in the ' + expectedModules.length + ' sources.');
   return {
     complete: routes.complete,
+    ...webCounts(result),
+    historyRows: routes.historyRows,
     review: review.map((/** @type {any} */ m) => ({name: m.name, findings: m.findings})),
     nonceAccounts: routes.nonceRows
   };
