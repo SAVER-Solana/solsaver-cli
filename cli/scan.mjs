@@ -242,6 +242,7 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
  * @param {{log: (line: string) => void, sdk?: any, interactive?: boolean}} io
  */
 export async function reportOthers(wallet, signer, {log, sdk, interactive = false, keep = {}}) {
+  delete keep.report;
   log('');
   log(
     'Checking all ' +
@@ -266,19 +267,21 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     );
     return null;
   }
-  keep.report = result;
   // Buffers this client can close itself are offered on their own, right after this list.
   const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close');
   const routes = reviewRoutes(result),
     review = routes.modules.filter(
       (/** @type {any} */ m) => m.route === 'owner-review' && !(direct && m.name === 'program-buffers')
     );
-  if (!routes.complete)
+  if (!routes.complete) {
     log(
       'Full check finished with limited coverage (' +
         routes.modules.filter((/** @type {any} */ m) => m.status !== 'complete').length +
         ' sources unfinished). Run the same command again later.'
     );
+    return {complete: false, review: [], nonceAccounts: routes.nonceRows};
+  }
+  keep.report = result;
   if (review.length || routes.nonceRows || routes.historyRows) {
     // Records, not amounts: only the review shows which of them can be claimed.
     log('Other sources hold records for this wallet. Not all can be claimed; a wallet app shows which:');

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectedModules } from 'solsaver-sdk';
-import { runScan } from '../cli/scan.mjs';
+import { runScan, reportOthers } from '../cli/scan.mjs';
 import { main } from '../cli/solsaver.mjs';
 const wallet = '11111111111111111111111111111111',
   id = 'b'.repeat(48);
@@ -205,4 +205,24 @@ test('stake-only scans show exact amounts without suggesting CLI withdrawal of a
   await scan(false);
   assert.match(lines.join(' '), /1\.234567891 SOL/);
   assert.match(lines.join(' '), /claim --keypair/);
+});
+
+test('a partial follow-up scan cannot offer buffer closure or create a review link', async () => {
+  const keep = {report: {claims: [{kind: 'buffer-close'}]}};
+  let links = 0;
+  const result = {
+    routes: {complete: false, modules: [], historyRows: 1, nonceRows: 1},
+    claims: [{kind: 'buffer-close'}],
+    createReviewLink: async () => { links++; return {url: 'private'}; },
+  };
+  const run = () => reportOthers(wallet, {}, {
+    interactive: true, keep, log() {}, sdk: {scanFull: async () => result},
+  });
+  assert.equal((await run()).complete, false);
+  assert.equal(keep.report, undefined);
+  assert.equal(links, 0);
+  result.routes.complete = true;
+  assert.equal((await run()).complete, true);
+  assert.equal(keep.report, result);
+  assert.equal(links, 1);
 });
