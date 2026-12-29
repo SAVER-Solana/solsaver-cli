@@ -24,10 +24,16 @@ test('operator reports bounded coverage offline and refuses missing permissions'
   const output = run('coverage');
   assert.equal(output.status, 0, output.stderr);
   const rows = JSON.parse(output.stdout);
-  assert.equal(rows.length, 41);
-  assert.equal(rows.filter((r) => r.mode === 'manual-or-inventory').length, 31);
+  assert.equal(rows.length, 42);
+  assert.equal(rows.filter((r) => r.mode === 'manual-or-inventory').length, 25);
   assert.equal(rows.filter((r) => r.mode === 'bulk').length, 2);
-  for (const kind of ['pump-creator', 'raydium-creator'])
+  const modes = new Map(rows.map((r) => [r.name, r.mode]));
+  for (const name of ['save-solend', 'program-data', 'kamino-obligations', 'nft-index-das'])
+    assert.equal(modes.get(name), 'manual-or-inventory');
+  for (const name of ['openbook-v1', 'serum-v3'])
+    assert.equal(modes.get(name), 'openorders-close');
+  for (const kind of ['pump-creator', 'raydium-creator', 'marginfi-close', 'kamino-farm-close',
+    'jupiter-dca-close', 'pump-volume-close', 'jito-claim-close'])
     assert.ok(rows.some((r) => r.mode === kind));
   assert.equal(run('execute').status, 1);
 });
