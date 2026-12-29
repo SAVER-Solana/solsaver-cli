@@ -4,7 +4,7 @@ Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
 ## 1.13.0
 
-- `scan --review` and the link after a claim now open Claim all on solsaver.site once you connect the scanned wallet there: everything the website can claim from every source, in one review. Each transaction is still reviewed and approved in your wallet. The link carries no accounts.
+- `scan --review` and the link after a claim now open Claim all on solsaver.site once you connect the scanned wallet there, after a complete full check. Other findings keep their own review button in the same report. Each transaction is still reviewed and approved in your wallet. The link carries no accounts.
 - Bundles SDK 0.23.0, which includes the SDK 0.22.0 operator paths for LaunchLab SOL, PumpSwap and Meteora DBC creator payouts (single-use grants only).
 - Nothing in the checks before signing changed for the token claim, the stake step or the buffer step.
 
