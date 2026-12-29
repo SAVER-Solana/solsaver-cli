@@ -12,12 +12,15 @@ function fixture(t, accounts = []) {
       { status: 'complete', findings: [{ private: 'private-finding' }] },
     ]),
   );
-  const urls = [];
+  const urls = [],
+    handoffs = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     urls.push(url);
     if (url.endsWith('/release')) return Response.json({});
-    if (url.endsWith('/wallet-handoff'))
+    if (url.endsWith('/wallet-handoff')) {
+      handoffs.push(JSON.parse(init.body));
       return Response.json({ token: id, expiresAt: Date.now() + 60000 });
+    }
     assert.equal(url, 'https://solsaver.site/api/scans');
     assert.equal(JSON.parse(init.body).deep, true);
     return Response.json({
@@ -30,7 +33,7 @@ function fixture(t, accounts = []) {
       protocols: { status: 'complete', modules },
     });
   });
-  return { modules, urls };
+  return { modules, urls, handoffs };
 }
 test('all modules use the same deep scan with no signing or private output', async (t) => {
   const { urls, modules } = fixture(t);
@@ -60,7 +63,7 @@ test('all modules use the same deep scan with no signing or private output', asy
   }
 });
 test('interactive review requires a complete scan and stays out of stdout', async (t) => {
-  const { modules, urls } = fixture(t);
+  const { modules, urls, handoffs } = fixture(t);
   let privateText = '',
     out = '';
   const run = () =>
@@ -76,6 +79,9 @@ test('interactive review requires a complete scan and stays out of stdout', asyn
   assert.equal(await run(), 0);
   assert(privateText.includes('#handoff=' + id));
   assert(!out.includes(id));
+  // The link opens Claim all once the wallet is connected, and carries no accounts.
+  assert.deepEqual(handoffs, [{ purpose: 'browser', recovery: { recoverAll: true } }]);
+  assert.match(privateText, /opens Claim all/);
 });
 test('scan rejects signing flags, redirection and unsafe quote parameters before network access', async (t) => {
   const { urls } = fixture(t);

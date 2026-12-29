@@ -139,8 +139,9 @@ export async function runScan(options, terminal = process.stderr, output = conso
   }
   if (!routes.complete) return 2;
   if (options.review) {
-    const link = await result.createReviewLink();
-    terminal.write('Private wallet review (one time): ' + link.url + '\n');
+    // Opens Claim all once this wallet is connected there: everything the web can claim, for review.
+    const link = await result.createReviewLink({claimAll: true});
+    terminal.write('Private claim link (one time, opens Claim all when you connect this wallet): ' + link.url + '\n');
   }
   if (options.quote) {
     const [whole, decimals = ''] = options['max-fee-percent'].split('.');
@@ -300,8 +301,8 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     for (const m of review) log('  ' + m.name + '  ' + m.findings);
     if (routes.nonceRows) log('  nonce accounts  ' + routes.nonceRows);
     if (interactive) {
-      const link = await result.createReviewLink().catch(() => null);
-      if (link) log('Private review link (one time, connect this wallet there): ' + link.url);
+      const link = await result.createReviewLink({claimAll: true}).catch(() => null);
+      if (link) log('Claim the rest in your wallet app (one time, opens Claim all when you connect this wallet): ' + link.url);
       else log('Review them at https://solsaver.site.');
     } else log('Review them at https://solsaver.site.');
   } else if (routes.complete && !direct)

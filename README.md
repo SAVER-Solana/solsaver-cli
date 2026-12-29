@@ -32,7 +32,7 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.21.0 operator. Check all 42 modules offline first.
+The CLI download bundles the SDK 0.23.0 operator. Check all 42 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -82,7 +82,7 @@ node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --quote --max-fee-percent 10 
 The shared SDK requests all 42 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
 
 - `inventory` means inspect a holding. `owner-review` means check eligibility with the owner. Neither means a payout is available. Counts can overlap.
-- `--review` prints a private, short-lived link for the owner to review the same report. Use it only in a private terminal without session logging.
+- `--review` prints a private, short-lived link to the same report. When the owner connects the scanned wallet there, it opens Claim all with everything the website can claim from every source, for review and approval in the wallet. Use it only in a private terminal without session logging.
 - `--quote` creates a job only for eligible cleanup and prints the sensitive job code on the terminal. It never signs. The example sets a 10% service fee ceiling and an estimated minimum net of 0.001 SOL. Use your own limits. The minimum applies to the estimate, not final proceeds. Run the dry run below before separately approving execution. Apply the same or a stricter fee cap to the claim command.
 
 ## Your key never leaves your computer
@@ -252,4 +252,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version remains 0.21.0.
+Incomplete scans stay on hold. The bundled SDK version is 0.23.0.
