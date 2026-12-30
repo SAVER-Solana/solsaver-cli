@@ -38,7 +38,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -726,10 +726,10 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
-                              then asks before signing. Then checks all 42 sources, offers to
+                              then asks before signing. Then checks all 44 sources, offers to
                               close leftover program-deploy buffers and lists what is left.
   status <code>               Check a claim you started.
-  modules                     List the 42 sources a full scan checks.
+  modules                     List the 44 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
 
 Common options

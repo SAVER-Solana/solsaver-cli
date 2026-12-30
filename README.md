@@ -14,7 +14,7 @@ node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json --dry-run
 node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
 ```
 
-`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. After the token accounts it asks separately about deactivated stake (3% fee), then checks all 42 sources and asks separately about leftover program-deploy buffers (20% fee). Run `--help` for every option.
+`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. After the token accounts it asks separately about deactivated stake (3% fee), then checks all 44 sources and asks separately about leftover program-deploy buffers (20% fee). Run `--help` for every option.
 
 **Bots and market makers:** let it clean up on its own. After one manual claim, run
 
@@ -32,13 +32,13 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.23.0 operator. Check all 42 modules offline first.
+The CLI download bundles the SDK 0.24.0 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Fifteen allow one action per explicit grant. The remaining 25 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Seven modules now allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Jupiter DCA, Kamino Farms and Jito. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/ad37635711a6302d0a617b11034e5bd279b80422/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/ad37635711a6302d0a617b11034e5bd279b80422/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -79,7 +79,7 @@ node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --review
 node solsaver-cli.cjs scan --wallet PUBLIC_ADDRESS --quote --max-fee-percent 10 --min-net-lamports 1000000
 ```
 
-The shared SDK requests all 42 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
+The shared SDK requests all 44 modules, history and nonce checks. An interactive scan may ask you to open a private link for human verification. Approved bots can set SOLSAVER_INTEGRATION_KEY in their server secret store. Use `--json` for a count-only report with no review link, wallet address or job code. A partial scan exits 2 and creates neither a review link nor a quote. A required human check without a private terminal exits 1.
 
 - `inventory` means inspect a holding. `owner-review` means check eligibility with the owner. Neither means a payout is available. Counts can overlap.
 - `--review` prints a private, short-lived link to the same report. When the owner connects the scanned wallet there, it opens Claim all with the routine claims it groups. Other findings, such as nonce accounts, burns and fees paid in tokens, keep their own review button in the same report. Every transaction is approved in the wallet. Use it only in a private terminal without session logging.
@@ -252,4 +252,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.23.0.
+Incomplete scans stay on hold. The bundled SDK version is 0.24.0.

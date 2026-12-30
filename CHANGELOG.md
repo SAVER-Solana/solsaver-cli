@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.14.0
+
+- Bundles SDK 0.24.0. A full scan now checks 44 sources: empty Mango Markets accounts (Mango has stopped trading) and Marinade unstake tickets that were never claimed. Both open in the private Claim all link.
+- `operator` adds two single-use grants: `mango-close` for Mango accounts with nothing in use, and `marinade-claim` for tickets at least two epochs old (at most 3%). Both are rebuilt and checked locally before signing, like the other grants.
+- Nothing in the checks before signing changed for the token claim, the stake step or the buffer step.
+
 ## 1.13.0
 
 - `scan --review` and the link after a claim now open Claim all on solsaver.site once you connect the scanned wallet there, after a complete full check. Other findings keep their own review button in the same report. Each transaction is still reviewed and approved in your wallet. The link carries no accounts.

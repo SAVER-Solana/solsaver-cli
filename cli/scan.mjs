@@ -245,7 +245,7 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
 }
 
 /**
- * After a claim with a key on this computer: the full 42-source check, started with a one-time
+ * After a claim with a key on this computer: the full 44-source check, started with a one-time
  * off-chain signature that proves the key holds the wallet (it cannot move funds), so no browser
  * check is needed. Lists what is left for a wallet app and, on a private terminal, a review link.
  * @param {string} wallet

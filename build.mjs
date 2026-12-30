@@ -19,8 +19,11 @@ import assert from 'node:assert/strict';
 const coverage = JSON.parse(execFileSync(process.execPath, [
   'dist/solsaver-cli.cjs', 'operator', 'coverage',
 ], {encoding:'utf8',env:{}}));
-assert.equal(new Set(coverage.map(row=>row.name)).size, 42);
+assert.equal(new Set(coverage.map(row=>row.name)).size, 44);
 // SDK 0.22.0 added LaunchLab SOL and Meteora DBC creator payouts as single-use grants.
 assert.equal(coverage.filter(row=>row.mode==='manual-or-inventory').length, 23);
 assert.equal(coverage.find(row=>row.name==='raydium-launchlab')?.mode, 'launch-sol');
 assert.equal(coverage.find(row=>row.name==='meteora-dbc-creator')?.mode, 'dbc-creator');
+// SDK 0.24.0 added Mango Markets account closes and Marinade ticket claims.
+assert.equal(coverage.find(row=>row.name==='mango-v4-accounts')?.mode, 'mango-close');
+assert.equal(coverage.find(row=>row.name==='marinade-tickets')?.mode, 'marinade-claim');
