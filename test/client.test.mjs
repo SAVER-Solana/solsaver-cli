@@ -331,6 +331,22 @@ test('automation guard receives independently verified amounts and can refuse be
       signer:{address:v.operator, signTransactions(){ signs++; throw Error('unexpected'); }},
       rpc:'https://rpc.test', yes:true, parallel:1, 'min-net-sol':'1000'
     }, {fetcher:site,log:()=>{},authorityKeys:{mainnet:auth.authorityKey}}), /below --min-net-sol/);
+    // A bot's timer: a batch under the minimum is left for later and the next round still runs. Any
+    // other refused check stops the timer.
+    let rounds = 0;
+    const timer = extra => autoClaim({every: '1h', yes: true}, {
+      log() {}, sleep: async () => {}, rounds: 2,
+      run: () => { rounds++; return claim({
+        ...auth.options, job: 'a'.repeat(48), keypair: 'memory',
+        signer: {address: v.operator, signTransactions() { signs++; throw Error('unexpected'); }},
+        rpc: 'https://rpc.test', yes: true, parallel: 1, ...extra
+      }, {fetcher: site, log: () => {}, authorityKeys: {mainnet: auth.authorityKey}}); }
+    });
+    assert.equal(await timer({'min-net-sol': '1000'}), 0);
+    assert.equal(rounds, 2);
+    rounds = 0;
+    await assert.rejects(timer({beforeSign: () => false}), /Local recovery policy refused/);
+    assert.equal(rounds, 1);
     const changing = {address: v.operator, signTransactions() { signs++; throw Error('unexpected'); }};
     await assert.rejects(claim({
       ...auth.options, job: 'a'.repeat(48), keypair: 'memory', signer: changing,

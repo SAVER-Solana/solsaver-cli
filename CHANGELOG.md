@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.14.1
+
+- `claim --every` with `--min-net-sol` no longer ends when a small last transaction is below your minimum. That transaction is not signed and the timer continues with the next round. Every failed security check still stops the timer.
+- Bundles SDK 0.24.1: a short network failure no longer ends a scan that is already running.
+- Nothing in the checks before signing changed.
+
 ## 1.14.0
 
 - Bundles SDK 0.24.0. A full scan now checks 44 sources: empty Mango Markets accounts (Mango has stopped trading) and Marinade unstake tickets that were never claimed. Both open in the private Claim all link.

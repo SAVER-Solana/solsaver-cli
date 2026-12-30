@@ -38,7 +38,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers} from './direct.mjs';
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -480,7 +480,9 @@ export async function claim(
       if (stop) return;
       const net = checked.grossLamports - checked.serviceLamports - simulation.networkFeeLamports;
       if (options['min-net-sol'] !== undefined && net < lamportsFromSol(String(options['min-net-sol'])))
-        throw new VerifyError('Verified batch net is below --min-net-sol. Batch not signed.');
+        throw Object.assign(new VerifyError('Verified batch net is below --min-net-sol. Batch not signed.'), {
+          code: 'BATCH_BELOW_MINIMUM'
+        });
       if (options['dry-run']) {
         await call('/api/bulk/' + job + '/plans/' + plan.id + '/status');
         log(
@@ -979,9 +981,13 @@ export async function autoClaim(
         log('Round ' + round + ' finished with exit code ' + code + '.');
       }
     } catch (error) {
-      // A failed security check is never retried on a timer.
-      if (error instanceof VerifyError) throw error;
-      log('Round ' + round + ' skipped: ' + /** @type {Error} */ (error).message);
+      // A batch under your own minimum was not signed. That is a limit, not a failed check: what is
+      // left waits for a later round.
+      if (/** @type {any} */ (error)?.code === 'BATCH_BELOW_MINIMUM') {
+        log('Round ' + round + ' done: the next transaction is below --min-net-sol, so it was left for later.');
+        // A failed security check is never retried on a timer.
+      } else if (error instanceof VerifyError) throw error;
+      else log('Round ' + round + ' skipped: ' + /** @type {Error} */ (error).message);
     }
     if (round < rounds) {
       log('Next check in ' + options.every + '.');
