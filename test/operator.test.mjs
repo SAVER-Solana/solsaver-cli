@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
 test('operator refuses an unpinned source tree before import', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'operator-'));
@@ -42,4 +43,19 @@ test('operator reports bounded coverage offline and refuses missing permissions'
     'jupiter-dca-close', 'pump-volume-close', 'jito-claim-close'])
     assert.ok(rows.some((r) => r.mode === kind));
   assert.equal(run('execute').status, 1);
+});
+
+test('source companion pins every runtime module in the bundled SDK', () => {
+  const root = join('node_modules', 'solsaver-sdk');
+  const source = readFileSync('cli/operator.mjs', 'utf8');
+  const pins = new Map([...source.matchAll(/'([^']+)': '([a-f0-9]{64})'/g)].map(([, file, hash]) => [file, hash]));
+  const files = new Set(['package.json', 'operator/cli.mjs']);
+  for (const file of files) {
+    const bytes = readFileSync(join(root, file));
+    assert.equal(pins.get(file), createHash('sha256').update(bytes).digest('hex'), file);
+    for (const [, relative] of bytes.toString().matchAll(/(?:from\s+|import\s*\(?\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
+      files.add(posix.join(posix.dirname(file), relative));
+    }
+  }
+  assert.ok(files.has('operator/verify.mjs') && files.has('operator/creator.mjs'));
 });

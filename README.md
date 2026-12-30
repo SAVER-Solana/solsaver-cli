@@ -38,7 +38,7 @@ The CLI download bundles the SDK 0.24.0 operator. Check all 44 modules offline f
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Native Pump.fun creator fees pay in SOL. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/ad37635711a6302d0a617b11034e5bd279b80422/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/4a74ad09294285ebf9fbe1104959c7f2ffd3a96f/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -46,7 +46,7 @@ For the optional source companion, use this CLI repository on a POSIX host with 
 
 ```sh
 git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
-git -C ../solsaver-sdk checkout --detach ad37635711a6302d0a617b11034e5bd279b80422
+git -C ../solsaver-sdk checkout --detach 4a74ad09294285ebf9fbe1104959c7f2ffd3a96f
 export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
 npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
 npm test --prefix "$SOLSAVER_SDK_ROOT/operator"
