@@ -46,7 +46,7 @@ export function stakeLine(row, sol) {
   if (row.state === 'settled')
     return '  ' + at + ' · +' + sol(BigInt(row.netLamports)) + ' · ' + row.signature;
   if (row.state === 'pending')
-    return '  ' + at + ' · sent, not confirmed yet. Check it on an explorer: ' + row.signature;
+    return '  ' + at + ' · signed, outcome pending. Check the signature before retrying: ' + row.signature;
   if (row.state === 'failed')
     return '  ' + at + ' · not confirmed (' + row.reason + '). Run the same command again.';
   // Skipped: checked and not signed. Say why, since the next step depends on it.
@@ -79,15 +79,20 @@ export function stakeLine(row, sol) {
  * @param {any} error @param {string} what @param {readonly string[]} securityCodes */
 function refusal(error, what, securityCodes) {
   const code = /** @type {Error} */ (error).message;
+  if (code === 'STEP_REPORT_FAILED') {
+    const last = error.rows?.at(-1);
+    return new VerifyError(what + ' reporting stopped. Check the last outcome before retrying. ' +
+      (last?.state || 'unknown') + (last?.signature ? ' ' + last.signature : ''));
+  }
   const signature = error.signature;
   if (signature)
     return new VerifyError(
       what +
         ' ' +
         signature +
-        ' settled differently from its review (' +
+        ' could not be reconciled (' +
         code +
-        '). Nothing more is sent: contact support@solsaver.site with this signature.'
+        '). Stop here and contact support@solsaver.site with this signature.'
     );
   if (securityCodes.includes(code) || ['WRONG_KEYPAIR', 'WRONG_CHAIN', 'SCAN_REQUIRED'].includes(code))
     return new VerifyError(what + ' refused (' + code + '). That transaction was not signed.');
@@ -309,7 +314,7 @@ export function saveLine(row, sol) {
       row.signature
     );
   if (row.state === 'pending')
-    return at + ' · sent, not confirmed yet. Check it on an explorer: ' + row.signature;
+    return at + ' · signed, outcome pending. Check the signature before retrying: ' + row.signature;
   if (row.state === 'failed') return at + ' · not confirmed (' + row.reason + '). Run the same command again.';
   if (row.reason === 'ACCOUNT_CHANGED')
     return at + ' · changed while it was checked. Nothing was signed. Run the same command again.';

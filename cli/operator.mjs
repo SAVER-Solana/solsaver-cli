@@ -4,10 +4,10 @@ import {createHash} from 'node:crypto';
 import {join, isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const pinned = {
-  'package.json': '2a2a0e42d5602584a4b95897566ac9f4a0ca498ed53f080b4cb899e099987b0d',
+  'package.json': '39fe6bed418fe38f92fda4b3e09632ea021ebfba1045562c0f4302fa0192b4ed',
   'index.js': '63ba335fc1dce130458bcd09d04e9077c4ae9153f9a00ee994e700a172f3e3d6',
   'auto.js': '4257c84ac50c41d793c01578c4095d858343fbfb12d524b6ab0f153adacde157',
-  'bulk.js': '1fab6d9ec4420e5355b15d6872fb4f4a1f3a44be5f78ed0c6d3449de6eb48c24',
+  'bulk.js': '6a24a05838091858995dddfd8b63fb58370289d76fe7aecb0e0d0baac80b088e',
   'eligibility.js': '9fb21ea9468eb0357f2928cc4a0725786bf6009e47572073fe29b67bb20dd765',
   'routes.js': 'd6b37002d9b07207b7b55fc248ffb63a1e79016115022d686db8f757bff610c1',
   'modules.js': '26cdd71fd8fd1a4746720ef0b6816d33e8c266ff8dfddffdde1d2f0c848edd45',

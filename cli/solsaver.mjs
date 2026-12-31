@@ -38,7 +38,7 @@ import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
 import {claimOthers, claimSaveDeposits} from './direct.mjs';
 
-const VERSION = '1.15.0';
+const VERSION = '1.15.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -880,7 +880,7 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
         };
       }
       // Deposits in Save, from the same full check. Not after a refused check or an open transaction.
-      if (!result.refused && !result.buffers?.some((/** @type {any} */ r) => r.state === 'pending'))
+      if (!result.refused && !result.bufferError && !result.buffers?.some((/** @type {any} */ r) => r.state === 'pending'))
         try {
           const save = await claimSaveDeposits(full.report, signer, {...common, save: options.save === true});
           if (save.length) {

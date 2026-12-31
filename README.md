@@ -50,7 +50,7 @@ Save upgraded its program on 28 December 2026 and that version is not published.
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.25.0 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.25.1 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -272,4 +272,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.25.0.
+Incomplete scans stay on hold. The bundled SDK version is 0.25.1.

@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.15.1
+
+- SDK 0.25.1 verifies the signature on each direct withdrawal status check and stops on pending submissions.
+- Keep the last known outcome on reporting failures. Stop before Save if the buffer step fails.
+
 ## 1.15.0
 
 - `claim --keypair` can withdraw deposits from Save (formerly Solend), which is closing. Its website goes offline on 1 March 2027. After the full check it lists each deposit with the 3% fee and what you receive, and asks before it signs. With `--yes`, add `--save`.

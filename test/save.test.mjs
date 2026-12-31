@@ -144,7 +144,7 @@ test('a refused check stops with its own error; a settled mismatch names the sig
   });
   await assert.rejects(
     step({}, {fail: Object.assign(Error('RECEIPT_MISMATCH'), {signature: 'abc'})}),
-    /Save withdrawal abc settled differently/
+    /Save withdrawal abc could not be reconciled/
   );
 });
 test('the key signs only what was simulated, and at most a small SOL cost', async () => {
@@ -179,7 +179,7 @@ test('the key signs only what was simulated, and at most a small SOL cost', asyn
 test('every outcome says what happened and what to do', () => {
   const line = (change) => saveLine({...settled, ...change}, (n) => n + ' lamports');
   assert.match(line({partial: true}), /rest is lent out and stays in Save/);
-  assert.match(line({state: 'pending'}), /sent, not confirmed yet/);
+  assert.match(line({state: 'pending'}), /signed, outcome pending/);
   assert.match(line({state: 'failed', reason: 'x'}), /not confirmed \(x\)/);
   assert.match(line({state: 'skipped', reason: 'SAVE_UNAVAILABLE'}), /cannot pay it out right now\. Nothing was signed/);
   assert.match(line({state: 'skipped', reason: 'ACCOUNT_CHANGED'}), /Nothing was signed/);
@@ -271,4 +271,10 @@ test('a position with a loan stays on the review list', async () => {
     }
   );
   assert.match(lines.join('\n'), /save-solend  2/);
+});
+
+test('reporting failure keeps the last signature and stops with a verification error', async () => {
+  const fail = Object.assign(Error('STEP_REPORT_FAILED'), {rows: [{state: 'pending', signature: 'sig123'}]});
+  await assert.rejects(step({}, {fail}), e => e instanceof VerifyError &&
+    /reporting stopped.*pending sig123/.test(e.message) && !/not signed/.test(e.message));
 });
