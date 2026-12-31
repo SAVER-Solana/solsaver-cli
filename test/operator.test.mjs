@@ -30,6 +30,7 @@ test('operator reports bounded coverage offline and refuses missing permissions'
   assert.equal(rows.filter((r) => r.mode === 'manual-or-inventory').length, 23);
   assert.equal(rows.filter((r) => r.mode === 'bulk').length, 2);
   const modes = new Map(rows.map((r) => [r.name, r.mode]));
+  // Save deposits are withdrawn by the claim command after its own question, not by a grant.
   for (const name of ['save-solend', 'program-data', 'kamino-obligations', 'nft-index-das'])
     assert.equal(modes.get(name), 'manual-or-inventory');
   for (const name of ['openbook-v1', 'serum-v3'])

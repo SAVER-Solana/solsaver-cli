@@ -1,4 +1,5 @@
 import {classifyModule} from './eligibility.mjs';
+import {tokenAmount} from './direct.mjs';
 import {scanFull, expectedModules} from 'solsaver-sdk';
 
 // Exact lamports as SOL, without floating point.
@@ -116,6 +117,13 @@ export async function runScan(options, terminal = process.stderr, output = conso
             (accounts === 1 ? ' token account.' : ' token accounts.')
         : 'No empty token accounts or excess rent qualify for bulk recovery.'
     );
+    const save = result.saveDeposits ?? [];
+    for (const d of save)
+      output(
+        'Deposit in Save (closing, its website goes offline on 1 March 2027): about ' +
+          tokenAmount(d.estimatedRaw, d.decimals, d.mint) +
+          ' before fees.'
+      );
     const review = routes.modules.filter((m) => m.route === 'owner-review'),
       inventory = routes.modules.filter((m) => m.route === 'inventory');
     if (review.length || routes.historyRows || routes.nonceRows || result.closeOnlyReviewAccounts || result.withheldReviewAccounts) {
@@ -132,7 +140,7 @@ export async function runScan(options, terminal = process.stderr, output = conso
     if (inventory.length)
       output('Other holdings: ' + inventory.map((m) => m.name + ' ' + m.findings).join(', '));
     output('');
-    if (accounts || result.claims.some((claim) => claim.kind === 'stake-withdraw' || claim.kind === 'buffer-close'))
+    if (accounts || save.length || result.claims.some((claim) => claim.kind === 'stake-withdraw' || claim.kind === 'buffer-close'))
       output('Claim with the wallet file on this computer:  claim --keypair <file>');
     if (routes.ownerReview || result.stakeLamports > 0n)
       output('Review with a wallet app at https://solsaver.site or run scan <address> --review in a private terminal.');
@@ -278,11 +286,16 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     );
     return null;
   }
-  // Buffers this client can close itself are offered on their own, right after this list.
-  const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close');
+  // Buffers and Save deposits this client can claim itself are offered on their own, after this list.
+  const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close'),
+    // Save positions with a loan are not among these and stay on the list for review.
+    saved = new Set((result.saveDeposits || []).map((/** @type {any} */ d) => d.account)).size;
   const routes = reviewRoutes(result),
     review = routes.modules.filter(
-      (/** @type {any} */ m) => m.route === 'owner-review' && !(direct && m.name === 'program-buffers')
+      (/** @type {any} */ m) =>
+        m.route === 'owner-review' &&
+        !(direct && m.name === 'program-buffers') &&
+        !(saved && m.name === 'save-solend' && m.findings === saved)
     );
   if (!routes.complete) {
     log(
@@ -305,7 +318,7 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
       if (link) log('Claim the rest in your wallet app (one time, opens Claim all when you connect this wallet): ' + link.url);
       else log('Review them at https://solsaver.site.');
     } else log('Review them at https://solsaver.site.');
-  } else if (routes.complete && !direct)
+  } else if (routes.complete && !direct && !saved)
     log('Nothing else found in the ' + expectedModules.length + ' sources.');
   return {
     complete: routes.complete,

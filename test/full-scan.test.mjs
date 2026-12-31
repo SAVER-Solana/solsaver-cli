@@ -213,6 +213,19 @@ test('stake-only scans show exact amounts without suggesting CLI withdrawal of a
   assert.match(lines.join(' '), /claim --keypair/);
 });
 
+test('a scan shows Save deposits that can be withdrawn, in their own token', async (t) => {
+  const { modules } = fixture(t);
+  for (const m of Object.values(modules)) m.findings = [];
+  modules['save-solend'].findings = [{
+    account: wallet, borrowEntries: 0,
+    deposits: [{reserve: wallet, mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, estimatedRaw: '2500000001', withdrawable: true}],
+  }];
+  const lines = [];
+  await runScan({wallet}, {isTTY:false}, line => lines.push(line));
+  assert.match(lines.join(' '), /Deposit in Save.*2500\.000001 USDC before fees/);
+  assert.match(lines.join(' '), /claim --keypair/);
+});
+
 test('a partial follow-up scan cannot offer buffer closure or create a review link', async () => {
   const keep = {report: {claims: [{kind: 'buffer-close'}]}};
   let links = 0;

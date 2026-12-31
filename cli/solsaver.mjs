@@ -36,9 +36,9 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
-import {claimOthers} from './direct.mjs';
+import {claimOthers, claimSaveDeposits} from './direct.mjs';
 
-const VERSION = '1.14.2';
+const VERSION = '1.15.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -86,7 +86,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
-    ...(command === 'claim' ? ['stake', 'buffers'] : []),
+    ...(command === 'claim' ? ['stake', 'buffers', 'save'] : []),
     'yes',
     'dry-run',
     'help',
@@ -145,6 +145,10 @@ export function parseArgs(argv) {
     throw Error(
       "--buffers closes the keypair wallet's leftover deploy buffers once; leave out --job and --every."
     );
+  if (options.save && !options.yes)
+    throw Error('Use --save together with --yes. Without --yes the client asks about Save deposits itself.');
+  if (options.save && (options.job || options.every))
+    throw Error("--save withdraws the keypair wallet's Save deposits once; leave out --job and --every.");
   return {command, options};
 }
 
@@ -696,12 +700,13 @@ export const EXIT_CODES = Object.freeze({
 export function exitCode(final) {
   const stake = [
     ...(Array.isArray(final?.stake) ? final.stake : []),
-    ...(Array.isArray(final?.buffers) ? final.buffers : [])
+    ...(Array.isArray(final?.buffers) ? final.buffers : []),
+    ...(Array.isArray(final?.save) ? final.save : [])
   ];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
   if (final?.dryRun || final?.nothingToClaim)
-    return stake.some((r) => r.state !== 'settled') || final?.stakeError || final?.bufferError
+    return stake.some((r) => r.state !== 'settled') || final?.stakeError || final?.bufferError || final?.saveError
       ? EXIT_CODES.partial
       : EXIT_CODES.done;
   const states = final?.states || {},
@@ -710,7 +715,7 @@ export function exitCode(final) {
   if (final?.failed?.transactions || final?.skipped || stake.some((r) => r.state === 'failed'))
     return EXIT_CODES.partial;
   // Stake checked but not withdrawn (a lockup, a changed account, a failed read) is still there.
-  if (stake.some((r) => r.state === 'skipped') || final?.stakeError || final?.bufferError)
+  if (stake.some((r) => r.state === 'skipped') || final?.stakeError || final?.bufferError || final?.saveError)
     return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
@@ -729,7 +734,8 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
                               then asks before signing. Then checks all 44 sources, offers to
-                              close leftover program-deploy buffers and lists what is left.
+                              close leftover program-deploy buffers and to withdraw deposits in
+                              Save (formerly Solend), and lists what is left.
   status <code>               Check a claim you started.
   modules                     List the 44 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -738,15 +744,17 @@ Common options
   --dry-run                   Check the first transaction without signing.
   --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
   --max-fee-percent <n>       Refuse a higher service rate (default 10; 20 for deploy buffers).
-  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake and
-                              deploy buffers alone.
+  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake,
+                              deploy buffers and Save deposits alone.
   --stake                     With --yes: withdraw deactivated stake too (3% fee).
   --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
+  --save                      With --yes: withdraw deposits in Save too (3% fee).
   --json                      One JSON result on stdout, progress on stderr.
 
 More
   claim <code> --keypair <file>    Continue a claim started on solsaver.site.
   claim --min-net-sol <SOL>       Minimum after fees per transaction, including stake and buffers.
+                                   Save deposits pay out in their own token and are not included.
   claim --parallel <1-8>           Transactions in flight at once (default 4).
   claim --keypair <file> --yes --every 6h --min-net-sol 0.01
                                    Bots: claim automatically, again every 6 hours.
@@ -871,6 +879,23 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
           ...(error instanceof VerifyError ? {refused: true} : {})
         };
       }
+      // Deposits in Save, from the same full check. Not after a refused check or an open transaction.
+      if (!result.refused && !result.buffers?.some((/** @type {any} */ r) => r.state === 'pending'))
+        try {
+          const save = await claimSaveDeposits(full.report, signer, {...common, save: options.save === true});
+          if (save.length) {
+            result = {...result, save};
+            if (save.some((/** @type {any} */ r) => r.state === 'settled') && result.nothingToClaim)
+              result = {...result, nothingToClaim: undefined};
+          }
+        } catch (error) {
+          log('Save step stopped: ' + /** @type {Error} */ (error).message);
+          result = {
+            ...result,
+            saveError: /** @type {Error} */ (error).message,
+            ...(error instanceof VerifyError ? {refused: true} : {})
+          };
+        }
     }
     return result;
   };

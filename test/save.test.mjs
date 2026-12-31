@@ -1,0 +1,274 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync, sign} from 'node:crypto';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import bs58 from 'bs58';
+import {Keypair} from '@solana/web3.js';
+import {claimSaveDeposits, directPolicy, saveLine, tokenAmount} from '../cli/direct.mjs';
+import {claimWallet, exitCode, parseArgs} from '../cli/solsaver.mjs';
+import {reportOthers} from '../cli/scan.mjs';
+import {VerifyError} from '../cli/verify.mjs';
+
+const user = Keypair.generate(),
+  wallet = user.publicKey.toBase58(),
+  service = Keypair.generate().publicKey.toBase58(),
+  account = Keypair.generate().publicKey.toBase58(),
+  reserve = Keypair.generate().publicKey.toBase58(),
+  USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  SOL = 'So11111111111111111111111111111111111111112',
+  RPC = 'https://rpc.example.com/';
+const deposit = (extra = {}) => ({
+  kind: 'save-withdraw',
+  account,
+  reserve,
+  receipt: false,
+  mint: USDC,
+  decimals: 6,
+  estimatedRaw: 2_513_482_917n,
+  limited: false,
+  ...extra
+});
+const authority = generateKeyPairSync('ed25519'),
+  authorityKey = bs58.encode(authority.publicKey.export({format: 'der', type: 'spki'}).subarray(-32));
+function authorization(change = {}, key = authority.privateKey) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      version: 1,
+      purpose: 'solsaver-bulk-recipient',
+      cluster: 'mainnet',
+      serviceWallet: service,
+      notBefore: 0,
+      expiresAt: Date.now() + 60_000,
+      maxFeeBps: 1000,
+      ...change
+    })
+  );
+  return Buffer.from(
+    JSON.stringify({
+      payload: payload.toString('base64'),
+      signature: sign(null, payload, key).toString('base64')
+    })
+  );
+}
+const settled = {
+  kind: 'save-withdraw',
+  account,
+  reserve,
+  state: 'settled',
+  signature: 'S'.repeat(88),
+  mint: USDC,
+  decimals: 6,
+  netRaw: '2438078429',
+  serviceRaw: '75404487',
+  depositLamports: 754475,
+  partial: false
+};
+/** Runs the step with a stand-in for the SDK that records what it was asked to do. */
+async function step(options = {}, {deposits = [deposit()], answer = 'CLAIM', rows = [settled], fail} = {}) {
+  const lines = [],
+    questions = [],
+    calls = [];
+  const direct = {
+    DIRECT_KINDS: {'save-withdraw': 300},
+    SECURITY_CODES: ['MESSAGE_CHANGED'],
+    claimDirect: async (o) => {
+      calls.push(o);
+      if (fail) throw fail;
+      rows.forEach(o.onStep);
+      return rows;
+    }
+  };
+  const result = await claimSaveDeposits(
+    {wallet, saveDeposits: deposits},
+    {address: wallet},
+    {
+      log: (l) => lines.push(l),
+      ask: async (q) => (questions.push(q), answer),
+      rpcUrl: RPC,
+      maxFeeBps: 1000,
+      direct,
+      authorityKeys: {mainnet: authorityKey},
+      authorizationBytes: authorization(),
+      ...options
+    }
+  );
+  return {result, lines: lines.join('\n'), questions, calls};
+}
+
+test('a Save deposit is shown with fee and net, and withdrawn after CLAIM', async () => {
+  const {result, lines, questions, calls} = await step({}, {deposits: [deposit(), deposit({mint: SOL, decimals: 9})]});
+  assert.deepEqual(result, [settled]);
+  assert.match(lines, /2513\.482917 USDC · service fee 75\.404487 USDC · you receive about 2438\.07843 USDC/);
+  assert.match(lines, /1 March 2027/);
+  assert.match(lines, /WSOL/);
+  assert.match(lines, /\+2438\.078429 USDC · 0\.000754475 SOL paid for new token accounts · SSS/);
+  assert.equal(questions.length, 1);
+  assert.deepEqual(calls[0].kinds, ['save-withdraw']);
+  assert.equal(calls[0].serviceWallet, service, 'the recipient comes from the signed authorization');
+  assert.equal(calls[0].maxFeeBps, 1000);
+});
+test('nothing is signed without a clear yes, above the fee cap or in a dry run', async () => {
+  for (const [options, io] of [
+    [{}, {answer: ''}],
+    [{}, {answer: 'claim'}],
+    [{yes: true}, {}],
+    [{dryRun: true}, {}],
+    [{maxFeeBps: 299}, {}],
+    [{}, {deposits: []}]
+  ]) {
+    const {result, calls} = await step(options, io);
+    assert.deepEqual([result, calls.length], [[], 0]);
+  }
+  const {questions, calls} = await step({yes: true, save: true});
+  assert.deepEqual([questions.length, calls.length], [0, 1]);
+});
+test('the recipient must be signed by the built-in key, unexpired and equal to a pinned wallet', async () => {
+  const wrong = generateKeyPairSync('ed25519').privateKey;
+  for (const options of [
+    {authorizationBytes: authorization({}, wrong)},
+    {authorizationBytes: authorization({expiresAt: 1})},
+    {pinnedServiceWallet: wallet},
+    {authorizationBytes: undefined, fetcher: async () => new Response('{}')}
+  ])
+    await assert.rejects(step(options), VerifyError);
+  const {calls} = await step({authorizationBytes: authorization({maxFeeBps: 250})});
+  assert.equal(calls[0].maxFeeBps, 250, 'a lower signed rate wins');
+});
+test('a refused check stops with its own error; a settled mismatch names the signature', async () => {
+  await assert.rejects(step({}, {fail: Error('MESSAGE_CHANGED')}), (e) => {
+    assert.ok(e instanceof VerifyError);
+    assert.match(e.message, /Save withdrawal refused \(MESSAGE_CHANGED\).*not signed/);
+    return true;
+  });
+  await assert.rejects(
+    step({}, {fail: Object.assign(Error('RECEIPT_MISMATCH'), {signature: 'abc'})}),
+    /Save withdrawal abc settled differently/
+  );
+});
+test('the key signs only what was simulated, and at most a small SOL cost', async () => {
+  const policy = (change) => {
+    const p = directPolicy({address: wallet, signTransactions: async () => [{[wallet]: new Uint8Array(64)}]}, RPC,
+      async (_, init) => {
+        const {method} = JSON.parse(init.body),
+          rows = [{lamports: method === 'getMultipleAccounts' ? 10_000_000 : 10_000_000 + change}];
+        return new Response(JSON.stringify({result: {value: method === 'getMultipleAccounts' ? rows : {err: null, accounts: rows}}}));
+      }, -6_100_000n, undefined);
+    return p;
+  };
+  // A legacy transaction with one empty signature and an empty message for this wallet.
+  const message = Buffer.concat([
+      Buffer.from([1, 0, 0, 1]),
+      user.publicKey.toBuffer(),
+      Buffer.alloc(32),
+      Buffer.from([0])
+    ]),
+    wire = Buffer.concat([Buffer.from([1]), Buffer.alloc(64), message]).toString('base64');
+  const run = async (change, bytes = message) => {
+    const p = policy(change),
+      call = (method, params) => p.fetcher(RPC, {body: JSON.stringify({method, params})});
+    await call('getMultipleAccounts', [[wallet], {}]);
+    await call('simulateTransaction', [wire, {accounts: {addresses: [wallet]}}]);
+    return p.signer.signTransactions([{messageBytes: bytes}]);
+  };
+  await run(-1_513_950);
+  await assert.rejects(run(-6_100_001), /BELOW_MINIMUM/);
+  await assert.rejects(run(-5000, Buffer.concat([message, Buffer.from([1])])), /SIMULATION_MISMATCH/);
+});
+test('every outcome says what happened and what to do', () => {
+  const line = (change) => saveLine({...settled, ...change}, (n) => n + ' lamports');
+  assert.match(line({partial: true}), /rest is lent out and stays in Save/);
+  assert.match(line({state: 'pending'}), /sent, not confirmed yet/);
+  assert.match(line({state: 'failed', reason: 'x'}), /not confirmed \(x\)/);
+  assert.match(line({state: 'skipped', reason: 'SAVE_UNAVAILABLE'}), /cannot pay it out right now\. Nothing was signed/);
+  assert.match(line({state: 'skipped', reason: 'ACCOUNT_CHANGED'}), /Nothing was signed/);
+  assert.equal(tokenAmount(5n, 0, SOL), '5 SOL');
+  assert.equal(tokenAmount(1_000_000_001n, 9, SOL), '1.000000001 SOL');
+  assert.match(tokenAmount(1n, 6, account), /^0\.000001 token /);
+});
+test('--save needs --yes and one manual run', () => {
+  assert.equal(parseArgs(['claim', '--keypair', 'f', '--yes', '--save']).options.save, true);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--save']), /--yes/);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--yes', '--save', '--every', '6h']), /leave out/);
+  assert.throws(() => parseArgs(['scan', wallet, '--save']), /Unknown argument/);
+});
+test('the exit code tells a script about open, refused and left deposits', () => {
+  const code = (extra) => exitCode({complete: true, ...extra});
+  assert.equal(code({save: [settled]}), 0);
+  assert.equal(code({save: [{state: 'pending'}]}), 3);
+  assert.equal(code({save: [{state: 'skipped'}]}), 2);
+  assert.equal(code({saveError: 'x', refused: true}), 4);
+  assert.equal(code({saveError: 'x', nothingToClaim: true}), 2);
+});
+test('claim --keypair offers the deposits after the full check, and not after a refused step', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'save-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const file = join(dir, 'id.json'),
+    auth = join(dir, 'auth.json');
+  await writeFile(file, JSON.stringify([...user.secretKey]));
+  await writeFile(auth, authorization());
+  const modules = [
+      {name: 'save-solend', status: 'complete', route: 'owner-review', findings: 1},
+      {name: 'program-buffers', status: 'complete', route: 'empty', findings: 0}
+    ],
+    full = {
+      routes: {complete: true, modules, historyRows: 0, nonceRows: 0},
+      claims: [],
+      saveDeposits: [deposit()],
+      createReviewLink: async () => ({url: 'private'})
+    };
+  const sdk = {
+      scan: async () => ({
+        complete: true,
+        bulkInventory: {accounts: 0},
+        stakeLamports: 0n,
+        claims: []
+      }),
+      scanFull: async () => full
+    },
+    kinds = [];
+  const direct = {
+    DIRECT_KINDS: {'save-withdraw': 300},
+    SECURITY_CODES: [],
+    claimDirect: async (o) => {
+      kinds.push(...o.kinds);
+      return [settled];
+    }
+  };
+  const lines = [];
+  // The built-in key did not sign this test authorization, so the step refuses: nothing is claimed.
+  const refused = await claimWallet(
+    {keypair: file, 'recipient-authorization': auth},
+    {log: (l) => lines.push(l), ask: async () => 'CLAIM', sdk, direct}
+  );
+  assert.equal(refused.refused, true);
+  assert.match(refused.saveError, /signature is invalid/);
+  assert.equal(exitCode(refused), 4);
+  assert.deepEqual(kinds, []);
+  assert.match(lines.join('\n'), /2513\.482917 USDC/);
+  assert.doesNotMatch(lines.join('\n'), /save-solend|Nothing else found/, 'offered here, not listed for review');
+});
+test('a position with a loan stays on the review list', async () => {
+  const lines = [];
+  await reportOthers(
+    wallet,
+    {},
+    {
+      log: (l) => lines.push(l),
+      sdk: {
+        scanFull: async () => ({
+          routes: {
+            complete: true,
+            modules: [{name: 'save-solend', status: 'complete', route: 'owner-review', findings: 2}],
+            historyRows: 0,
+            nonceRows: 0
+          },
+          claims: [],
+          saveDeposits: [deposit()]
+        })
+      }
+    }
+  );
+  assert.match(lines.join('\n'), /save-solend  2/);
+});

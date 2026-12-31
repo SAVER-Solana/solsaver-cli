@@ -14,7 +14,7 @@ node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json --dry-run
 node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
 ```
 
-`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. After the token accounts it asks separately about deactivated stake (3% fee), then checks all 44 sources and asks separately about leftover program-deploy buffers (20% fee). Run `--help` for every option.
+`claim --keypair` scans the wallet in that file, shows the amount, the service fee and the number of transactions, and asks you to type `CLAIM` before it signs anything. Each transaction is still decoded, checked against your RPC and simulated before signing (see below). From CLI 1.4.0 this works for any number of accounts, and a job code from the website is only needed to continue a claim started there. On an interrupted claim the private code it printed resumes it: `claim <code> --keypair <file>`. After the token accounts it asks separately about deactivated stake (3% fee), then checks all 44 sources and asks separately about leftover program-deploy buffers (20% fee) and deposits in Save, formerly Solend (3% fee). Run `--help` for every option.
 
 **Bots and market makers:** let it clean up on its own. After one manual claim, run
 
@@ -24,21 +24,39 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --every 6h --min-net-
 
 Every 6 hours it scans the wallet and claims when at least 0.01 SOL would reach you after fees. Each round runs the same checks before signing; a failed check stops it instead of retrying. Use a process manager (systemd, pm2, a container) to keep it running.
 
-The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers require a manual full scan.
+The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers and Save deposits require a manual full scan.
 
 Use one host per wallet and persist `~/.solsaver/auto` privately across restarts. The timer saves the private status path and local signature before sending. If submission is uncertain, restart the same timer on the same host. It must see matching settlement and independent RPC finality before another round. A stale `.lock` directory after a crash requires confirming the previous process is gone before removing **only the empty lock directory**. Keep the receipt file. If a receipt expires or fails, stop and reconcile manually before resuming.
 
 Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://solsaver.site) instead. Never export a private key or seed phrase to use this tool.
 
+## Withdraw deposits from Save (formerly Solend)
+
+Save announced in December 2026 that it is closing. Its website goes offline on 1 March 2027. After that, a deposit can only be withdrawn on chain. From CLI 1.15.0, `claim --keypair` lists your deposits after the full check and asks before it withdraws them:
+
+```sh
+node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS            # shows the deposits, no key needed
+node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
+node solsaver-cli.cjs claim --keypair /path/bot.json --yes --save   # without questions
+```
+
+- One transaction per deposit, paid out with its interest in the deposited token. A SOL deposit arrives as wrapped SOL (WSOL), which you can unwrap at solsaver.site at no charge.
+- The service fee is 3%, taken from what is paid out. The network fee, and the deposit for a new token account when one is needed, are paid in SOL.
+- The client rebuilds the transaction from your deposit as your RPC sees it, compares every byte, simulates it and only then signs. The transaction fails if you would receive less than shown.
+- Deposits with a loan are not touched. Repay the loan with Save first.
+- When most of a pool is lent out, only the free part is paid and the rest stays in Save. Run the command again later.
+
+Save upgraded its program on 28 December 2026 and that version is not published. We tested this step against the program built from its public source, not with a real deposit. The simulation on your RPC runs the live program, and a result that differs is never signed.
+
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.24.3 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.25.0 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/6679b9ea7160df7a32d7a267b266cff25db8ca03/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits have no operator grant: withdraw them with `claim --keypair` (see below). Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/6a742d278d71d05fee4fe550bdbd6abb67fa90de/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -46,7 +64,7 @@ For the optional source companion, use this CLI repository on a POSIX host with 
 
 ```sh
 git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
-git -C ../solsaver-sdk checkout --detach 6679b9ea7160df7a32d7a267b266cff25db8ca03
+git -C ../solsaver-sdk checkout --detach 6a742d278d71d05fee4fe550bdbd6abb67fa90de
 export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
 npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
 npm test --prefix "$SOLSAVER_SDK_ROOT/operator"
@@ -64,7 +82,7 @@ Coverage needs no credentials. For a private quote configure the adapter and env
 - Resume interrupted recovery jobs and report results as JSON for automation.
 - Withdraw deactivated stake (3% fee) and close leftover program-deploy buffers (20% fee) from the same wallet, each after its own question.
 
-This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. Besides token accounts, `claim --keypair` withdraws deactivated stake and closes leftover program-deploy buffers. Other supported sources, such as nonce accounts or creator fees, are listed after the full check for review in a wallet app on the website.
+This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. Besides token accounts, `claim --keypair` withdraws deactivated stake and closes leftover program-deploy buffers and withdraws Save deposits. Other supported sources, such as nonce accounts or creator fees, are listed after the full check for review in a wallet app on the website.
 
 Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
 
@@ -95,7 +113,8 @@ transactions, never the key. Before it signs anything, it checks each transactio
   account closures or excess-rent withdrawals paying **to your wallet**, plus exactly one transfer
   of the service share. Anything else stops it before signing. The stake and buffer steps rebuild
   their own transactions the same way: only the stake withdrawal or the loader's buffer close,
-  paying to your wallet, plus one service-share transfer.
+  paying to your wallet, plus one service-share transfer. The Save step allows only the withdrawal
+  of your own deposit to your own token account, plus one service-share transfer in that token.
 - **Against the chain.** It reads every account from the RPC you choose (`--rpc`) and recomputes
   the gross amount, the network fee and the service share, which must stay within the signed rate.
 - **Simulation.** It simulates the exact message and compares every balance change.
@@ -186,11 +205,12 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--max-fee-percent <n>` | Refuse any service rate above this. Default 10 (20 for deploy buffers, which have their own question). At most two decimal places, no rounding |
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
-| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake and deploy buffers are left alone |
+| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake, deploy buffers and Save deposits are left alone |
 | `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
+| `--save` | With `--yes`: also withdraw deposits in Save (3% fee) |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
-| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake and buffers |
+| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake and buffers. Save deposits pay out in their own token and are not included |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
@@ -214,7 +234,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 - 10% on the first 10 SOL recovered.
 - 5% on the portion above 10 SOL.
-- Deactivated stake: 3%. Leftover program-deploy buffers: 20%.
+- Deactivated stake: 3%. Leftover program-deploy buffers: 20%. Deposits in Save: 3%.
 - Free scanning.
 - No upfront payment: the fee is taken inside each claim transaction.
 
@@ -252,4 +272,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.24.3.
+Incomplete scans stay on hold. The bundled SDK version is 0.25.0.

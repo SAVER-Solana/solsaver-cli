@@ -2,6 +2,13 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.15.0
+
+- `claim --keypair` can withdraw deposits from Save (formerly Solend), which is closing. Its website goes offline on 1 March 2027. After the full check it lists each deposit with the 3% fee and what you receive, and asks before it signs. With `--yes`, add `--save`.
+- `scan` shows Save deposits that can be withdrawn.
+- Bundles SDK 0.25.0, which rebuilds, compares and simulates each Save withdrawal on your own RPC.
+- The checks before signing for the token claim, the stake step and the buffer step are unchanged.
+
 ## 1.14.2
 
 - Bundles SDK 0.24.3. Auto Recovery keeps the journal open when a finality response has the wrong request ID or the job status is unknown.
