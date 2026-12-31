@@ -42,7 +42,7 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --save   # without qu
 
 - One transaction per deposit, paid out with its interest in the deposited token. A SOL deposit arrives as wrapped SOL (WSOL), which you can unwrap at solsaver.site at no charge.
 - The service fee is 3%, taken from what is paid out. The network fee, and the deposit for a new token account when one is needed, are paid in SOL.
-- The client rebuilds the transaction from your deposit as your RPC sees it, compares every byte, simulates it and only then signs. The transaction fails if you would receive less than shown.
+- The client rebuilds the transaction from your deposit as your RPC sees it, compares every byte, simulates it and only then signs. The transaction checks that the receiving account ends with at least its reviewed opening balance plus the quoted net amount. Avoid concurrent activity in that receiving token account while approving.
 - Deposits with a loan are not touched. Repay the loan with Save first.
 - When most of a pool is lent out, only the free part is paid and the rest stays in Save. Run the command again later.
 
