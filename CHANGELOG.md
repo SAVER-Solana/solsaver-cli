@@ -2,6 +2,11 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.14.2
+
+- Bundles SDK 0.24.3. Auto Recovery keeps the journal open when a finality response has the wrong request ID or the job status is unknown.
+- Updates the source checksums for the SDK operator.
+
 ## 1.14.1
 
 - `claim --every` with `--min-net-sol` no longer ends when a small last transaction is below your minimum. That transaction is not signed and the timer continues with the next round. Every failed security check still stops the timer.

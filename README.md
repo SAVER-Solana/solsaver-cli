@@ -32,13 +32,13 @@ Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://s
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.24.1 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.24.3 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/86cf25a82d63f9686fa50eec3613949ab3506488/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits are review only. Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/6679b9ea7160df7a32d7a267b266cff25db8ca03/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -46,7 +46,7 @@ For the optional source companion, use this CLI repository on a POSIX host with 
 
 ```sh
 git clone https://github.com/SAVER-Solana/solsaver-sdk.git ../solsaver-sdk
-git -C ../solsaver-sdk checkout --detach 86cf25a82d63f9686fa50eec3613949ab3506488
+git -C ../solsaver-sdk checkout --detach 6679b9ea7160df7a32d7a267b266cff25db8ca03
 export SOLSAVER_SDK_ROOT="$(cd ../solsaver-sdk && pwd)"
 npm ci --prefix "$SOLSAVER_SDK_ROOT/operator" --ignore-scripts
 npm test --prefix "$SOLSAVER_SDK_ROOT/operator"
@@ -252,4 +252,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.24.1.
+Incomplete scans stay on hold. The bundled SDK version is 0.24.3.
