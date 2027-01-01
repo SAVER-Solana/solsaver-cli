@@ -39,7 +39,7 @@ import {findJob, reportOthers} from './scan.mjs';
 import {claimFinds, claimOthers} from './direct.mjs';
 import {DEPOSIT_APPS, claimDeposits} from './deposits.mjs';
 
-const VERSION = '1.17.0';
+const VERSION = '1.18.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -87,7 +87,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
-    ...(command === 'claim' ? ['stake', 'finds', 'buffers', 'save', 'trades'] : []),
+    ...(command === 'claim' ? ['stake', 'finds', 'buffers', 'save', 'kamino', 'trades'] : []),
     'yes',
     'dry-run',
     'help',
@@ -155,6 +155,10 @@ export function parseArgs(argv) {
     throw Error('Use --save together with --yes. Without --yes the client asks about Save deposits itself.');
   if (options.save && (options.job || options.every))
     throw Error("--save withdraws the keypair wallet's Save deposits once; leave out --job and --every.");
+  if (options.kamino && !options.yes)
+    throw Error('Use --kamino together with --yes. Without --yes the client asks about Kamino deposits itself.');
+  if (options.kamino && (options.job || options.every))
+    throw Error("--kamino withdraws the keypair wallet's Kamino deposits once; leave out --job and --every.");
   if (options.trades && !options.yes)
     throw Error('Use --trades together with --yes. Without --yes the client asks about old trades itself.');
   if (options.trades && (options.job || options.every))
@@ -715,12 +719,18 @@ export function exitCode(final) {
     ...(Array.isArray(final?.finds) ? final.finds : []),
     ...(Array.isArray(final?.buffers) ? final.buffers : []),
     ...(Array.isArray(final?.save) ? final.save : []),
+    ...(Array.isArray(final?.kamino) ? final.kamino : []),
     ...(Array.isArray(final?.deposits) ? final.deposits : [])
   ];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
   const stopped =
-    final?.stakeError || final?.findError || final?.bufferError || final?.saveError || final?.depositError;
+    final?.stakeError ||
+    final?.findError ||
+    final?.bufferError ||
+    final?.saveError ||
+    final?.kaminoError ||
+    final?.depositError;
   if (final?.dryRun || final?.nothingToClaim)
     return stake.some((r) => r.state !== 'settled') || stopped
       ? EXIT_CODES.partial
@@ -751,8 +761,8 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
                               then asks before signing. Then checks all 44 sources and offers what
                               it finds: creator fees, extra SOL, empty app accounts, deploy
-                              buffers, deposits in Save (formerly Solend), tokens from
-                              old trades. Lists what is left.
+                              buffers, deposits in Save (formerly Solend) and Kamino, tokens
+                              from old trades. Lists what is left.
   status <code>               Check a claim you started.
   modules                     List the 44 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -769,6 +779,7 @@ Common options
                               (3-20% fee, shown per find). Works with --every 6h or longer.
   --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
   --save                      With --yes: withdraw deposits in Save too (3% fee).
+  --kamino                    With --yes: withdraw deposits at Kamino without a loan too (3% fee).
   --trades                    With --yes: collect tokens from old trades on Serum and OpenBook v1
                               too (10% fee) and close the empty accounts (20% fee).
   --json                      One JSON result on stdout, progress on stderr.
@@ -929,13 +940,13 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
           ...(error instanceof VerifyError ? {refused: true} : {})
         };
       }
-      // What is left in closed apps, from the same full check, one app at a time. Not after a refused
+      // Deposits and what is left in closed apps, from the same full check, one app at a time. Not after a refused
       // check or an open transaction.
       for (const app of DEPOSIT_APPS) {
         if (
           result.refused ||
           result.bufferError ||
-          [result.buffers, result.save].some((rows) => rows?.some((/** @type {any} */ r) => r.state === 'pending'))
+          [result.buffers, ...DEPOSIT_APPS.map((a) => /** @type {any} */ (result)[a.result])].some((rows) => rows?.some((/** @type {any} */ r) => r.state === 'pending'))
         )
           break;
         /** @type {any[]} */
@@ -949,7 +960,7 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
           });
         } catch (error) {
           rows = /** @type {any} */ (error).rows ?? [];
-          log((app.flag === 'save' ? 'Save' : 'Old trades') + ' step stopped: ' + /** @type {Error} */ (error).message);
+          log(app.step + ' step stopped: ' + /** @type {Error} */ (error).message);
           result = {
             ...result,
             [app.error]: /** @type {Error} */ (error).message,

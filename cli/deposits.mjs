@@ -1,5 +1,5 @@
 // @ts-check
-// Claims that pay out in tokens: what this wallet left in apps that closed. Each app has one entry in
+// Claims that pay out in tokens: deposits in lending apps, and what this wallet left in apps that closed. Each app has one entry in
 // DEPOSIT_APPS with its words, its flag and its kinds; the steps are the same for all of them. The fee
 // recipient and the highest rate come from the authorization signed by the key built into this
 // client, and the SDK rebuilds and checks every transaction before it is signed.
@@ -12,7 +12,11 @@ const SYMBOLS = {
   EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 'USDC',
   Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: 'USDT',
   mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: 'mSOL',
-  J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: 'JitoSOL'
+  J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: 'JitoSOL',
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo': 'PYUSD',
+  USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA: 'USDS',
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH': 'USDG',
+  jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v: 'JupSOL'
 };
 /** An exact token amount without floating point. @param {bigint} raw @param {number} decimals @param {string} mint */
 export function tokenAmount(raw, decimals, mint) {
@@ -32,9 +36,9 @@ const estimated = (/** @type {any} */ asset) => asset.estimatedRaw;
 
 /**
  * @typedef {{
- *   result: 'save' | 'deposits', error: 'saveError' | 'depositError', flag: 'save' | 'trades',
+ *   result: 'save' | 'kamino' | 'deposits', error: 'saveError' | 'kaminoError' | 'depositError', flag: 'save' | 'kamino' | 'trades',
  *   kind: string, then?: string, title: string, row: string, scan: (d: any) => string,
- *   about: (d: any) => string, left: string, noun: string, refused: string, app: string
+ *   about: (d: any) => string, left: string, noun: string, refused: string, app: string, place: string, step: string
  * }} DepositApp
  */
 /** @type {readonly DepositApp[]} */
@@ -52,7 +56,25 @@ export const DEPOSIT_APPS = Object.freeze([
     left: 'Save deposits left as they are',
     noun: 'deposit',
     refused: 'Save withdrawal',
-    app: 'Save'
+    app: 'Save',
+    place: 'Save',
+    step: 'Save'
+  },
+  {
+    result: 'kamino',
+    error: 'kaminoError',
+    flag: 'kamino',
+    kind: 'kamino-withdraw',
+    title: 'Deposits at Kamino without a loan. Kamino is open, and a deposit earns until you withdraw it. Estimates:',
+    row: 'Kamino deposit ',
+    scan: () => 'Deposit at Kamino',
+    about: (d) => (d.limited ? ' · part of it is lent out and may be paid later' : ''),
+    left: 'Kamino deposits left as they are',
+    noun: 'deposit',
+    refused: 'Kamino withdrawal',
+    app: 'Kamino',
+    place: 'Kamino',
+    step: 'Kamino'
   },
   {
     result: 'deposits',
@@ -70,7 +92,9 @@ export const DEPOSIT_APPS = Object.freeze([
     left: 'Tokens from old trades left as they are',
     noun: 'account',
     refused: 'Collecting old trades',
-    app: 'The order book'
+    app: 'The order book',
+    place: 'the order books',
+    step: 'Old trades'
   }
 ]);
 const appOf = (/** @type {any} */ row) => DEPOSIT_APPS.find((app) => app.kind === row.kind) ?? DEPOSIT_APPS[0];
@@ -93,7 +117,8 @@ export function depositLine(row, sol) {
       at +
       ' · +' +
       amounts(row, (asset) => BigInt(asset.netRaw)) +
-      (row.partial ? ' (the free part; the rest is lent out and stays in Save)' : '') +
+      (row.partial ? ' (the free part; the rest is lent out and stays ' + (app?.kind === 'kamino-withdraw' ? 'at' : 'in') + ' ' + words.place + ')' : '') +
+      (row.returnedLamports ? ' · ' + sol(BigInt(row.returnedLamports)) + ' back from the closed position' : '') +
       (row.depositLamports ? ' · ' + sol(BigInt(row.depositLamports)) + ' paid for new token accounts' : '') +
       ' · ' +
       row.signature
@@ -176,6 +201,8 @@ export async function claimDeposits(
         after / 100 +
         '%.'
     );
+  if (app.kind === 'kamino-withdraw')
+    log('When the last deposit leaves, Kamino closes the position. Its SOL, about 0.024, comes back without a service fee.');
   if (deposits.some((/** @type {any} */ d) => assetsOf(d).some((/** @type {any} */ a) => SYMBOLS[a.mint] === 'SOL')))
     log('A SOL deposit arrives as wrapped SOL (WSOL). Unwrap it at https://solsaver.site at no charge.');
   if (BigInt(maxFeeBps) < bps) {
@@ -183,7 +210,7 @@ export async function claimDeposits(
     return [];
   }
   if (dryRun) {
-    log('Dry run: nothing was withdrawn from ' + (app.flag === 'save' ? 'Save' : 'the order books') + '.');
+    log('Dry run: nothing was withdrawn from ' + app.place + '.');
     return [];
   }
   if (yes && !allowed) {

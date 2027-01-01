@@ -2,6 +2,12 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.18.0
+
+- `claim --keypair` withdraws deposits at Kamino that have no loan, paid to your own wallet with their interest. It shows each deposit with the 3% fee and what you receive, and asks first. When the last deposit leaves, the SOL in the position comes back too, without a service fee. With `--yes`, add `--kamino`.
+- `scan` shows those deposits.
+- Bundles SDK 0.29.0, which rebuilds, compares and simulates each claim on your own RPC. The checks for the token claim, stake, finds, buffers, Save and old trades are unchanged.
+
 ## 1.17.0
 
 - `claim --keypair` collects tokens that old trades on Serum and OpenBook v1 left at the market, and closes the empty accounts in the same run. It shows each account with the fee and what you receive, and asks first. With `--yes`, add `--trades`.

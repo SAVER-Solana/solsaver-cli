@@ -36,7 +36,7 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --every 6h --min-net-
 
 Every 6 hours it scans the wallet and claims when at least 0.01 SOL would reach you after fees. Each round runs the same checks before signing; a failed check stops it instead of retrying. Use a process manager (systemd, pm2, a container) to keep it running.
 
-The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers, Save deposits and old trades require a manual full scan.
+The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers, Save and Kamino deposits and old trades require a manual full scan.
 
 Use one host per wallet and persist `~/.solsaver/auto` privately across restarts. The timer saves the private status path and local signature before sending. If submission is uncertain, restart the same timer on the same host. It must see matching settlement and independent RPC finality before another round. A stale `.lock` directory after a crash requires confirming the previous process is gone before removing **only the empty lock directory**. Keep the receipt file. If a receipt expires or fails, stop and reconcile manually before resuming.
 
@@ -74,7 +74,26 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --save   # without qu
 - Deposits with a loan are not touched. Repay the loan with Save first.
 - When most of a pool is lent out, only the free part is paid and the rest stays in Save. Run the command again later.
 
-Save upgraded its program on 28 December 2026 and that version is not published. We tested this step against the program built from its public source, not with a real deposit. The simulation on your RPC runs the live program, and a result that differs is never signed.
+Save upgraded its program on 28 December 2026. On 1 January 2027 we ran this step against the live program dumped from mainnet, in a local runtime, and let mainnet simulate withdrawals of random real deposits. No real funds were moved. The simulation on your RPC runs the live program, and a result that differs is never signed.
+
+## Withdraw deposits from Kamino
+
+Kamino is open, and a deposit earns until you withdraw it. Many positions were opened years ago and never touched again. From CLI 1.18.0, `claim --keypair` lists your Kamino deposits without a loan after the full check and asks before it withdraws them:
+
+```sh
+node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS            # shows the deposits, no key needed
+node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
+node solsaver-cli.cjs claim --keypair /path/bot.json --yes --kamino   # without questions
+```
+
+- One transaction per deposit, paid out with its interest in the deposited token. A SOL deposit arrives as wrapped SOL (WSOL), which you can unwrap at solsaver.site at no charge.
+- The service fee is 3%, taken from what is paid out. When the last deposit leaves, Kamino closes the position and its SOL, about 0.024, comes back to you without a service fee.
+- The client rebuilds the transaction from your position as your RPC sees it, compares every byte, simulates it and only then signs.
+- Deposits with a loan are not touched. Repay the loan at Kamino first.
+- When most of a pool is lent out, only the free part is paid and the rest stays at Kamino. A deposit in a pool Kamino has retired must leave first. Run the command again for the rest.
+- Farm rewards are separate and stay claimable at Kamino.
+
+On 1 January 2027 we ran this step against the live programs dumped from mainnet, in a local runtime, and let mainnet simulate withdrawals of random real positions. No real funds were moved. The simulation on your RPC runs the live program, and a result that differs is never signed.
 
 ## Collect tokens from old Serum and OpenBook trades
 
@@ -91,17 +110,17 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --trades   # without 
 - SOL arrives as wrapped SOL (WSOL), which you can unwrap at solsaver.site at no charge. The network fee, and the deposit for a new token account when one is needed, are paid in SOL.
 - The client reads the account and its market from your RPC, rebuilds the transaction, compares every byte, simulates it and only then signs.
 
-We ran this step against the compiled OpenBook v1 program in a local runtime, not with a real account on mainnet. The simulation on your RPC runs the live program, and a result that differs is never signed.
+On 1 January 2027 we ran this step against the live programs dumped from mainnet, in a local runtime, and let mainnet simulate withdrawals of random real OpenBook v1 accounts. No real funds were moved. The simulation on your RPC runs the live program, and a result that differs is never signed.
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.28.0 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.29.0 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
 ```
 
-Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save deposits have no operator grant: withdraw them with `claim --keypair` (see below). Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/6a742d278d71d05fee4fe550bdbd6abb67fa90de/operator/README.md) before connecting a bot. No mainnet qualification yet.
+Two modules support recurring cleanup through the SDK. Nineteen allow one action per explicit grant. The remaining 23 require review or show inventory. Pump.fun, optional PumpSwap and LaunchLab support native SOL payouts. Meteora DBC trading fees support classic SPL pairs. Raydium CPMM creator fees pay in tokens and can require SOL deposits for up to four token accounts. Review both token limits and the separate deposit cap. Eight modules allow conditional rent recovery for OpenBook, Serum, Pump Volume, Marginfi, Mango Markets, Jupiter DCA, Kamino Farms and Jito, and Marinade unstake tickets can be claimed. Save and Kamino deposits have no operator grant: withdraw them with `claim --keypair` (see below). Six paths cover retired lookup tables, deploy buffers, inactive stake, vote accounts of retired validators, nonce accounts and standard wrapped SOL. Each path has different risks. Review the [policy, limits and recovery instructions](https://github.com/SAVER-Solana/solsaver-sdk/blob/6a742d278d71d05fee4fe550bdbd6abb67fa90de/operator/README.md) before connecting a bot. No mainnet qualification yet.
 
 For a preview with an idle bot and a private policy use `node solsaver-cli.cjs operator preview /absolute/private/policy.json`. Preview never signs. A separate execute command requires explicit policy permission. Never retry an unresolved submission with a fresh journal.
 
@@ -159,7 +178,7 @@ transactions, never the key. Before it signs anything, it checks each transactio
   of the service share. Anything else stops it before signing. The stake and buffer steps rebuild
   their own transactions the same way: only the stake withdrawal or the loader's buffer close,
   paying to your wallet, plus one service-share transfer. The step for other finds allows only the one
-  claim it rebuilt from your RPC, paid to your wallet, plus one service-share transfer. The Save step allows only the withdrawal
+  claim it rebuilt from your RPC, paid to your wallet, plus one service-share transfer. The Save and Kamino steps allow only the withdrawal
   of your own deposit to your own token account, plus one service-share transfer in that token. The step for old
   trades allows only cancelling your own orders and settling your own account to your own token accounts, plus one
   service-share transfer per token.
@@ -258,9 +277,10 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--finds` | With `--yes`: also claim creator fees, extra SOL and empty app accounts from the full check (3-20% fee, shown per find). Works with `--every 6h` or longer. Finds that end something, such as nonce accounts, are never claimed without your own answer |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--save` | With `--yes`: also withdraw deposits in Save (3% fee) |
+| `--kamino` | With `--yes`: also withdraw deposits at Kamino without a loan (3% fee) |
 | `--trades` | With `--yes`: also collect tokens from old trades on Serum and OpenBook v1 (10% fee) and close the empty accounts (20% fee) |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
-| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake, finds and buffers. Save deposits and old trades pay out in tokens and are not included |
+| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake, finds and buffers. Save and Kamino deposits and old trades pay out in tokens and are not included |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
@@ -284,7 +304,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 - 10% on the first 10 SOL recovered.
 - 5% on the portion above 10 SOL.
-- Deactivated stake, extra SOL on active stake and unstaked SOL: 3%. Creator fees, empty app accounts, nonce accounts and program-deploy buffers: 20%. Pump.fun trading accounts and retired vote accounts: 10%. Deposits in Save: 3%. Tokens from old Serum and OpenBook trades: 10%. Unwrapping wrapped SOL: free.
+- Deactivated stake, extra SOL on active stake and unstaked SOL: 3%. Creator fees, empty app accounts, nonce accounts and program-deploy buffers: 20%. Pump.fun trading accounts and retired vote accounts: 10%. Deposits in Save and Kamino: 3%. Tokens from old Serum and OpenBook trades: 10%. Unwrapping wrapped SOL: free.
 - Free scanning.
 - No upfront payment: the fee is taken inside each claim transaction.
 
@@ -322,4 +342,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.28.0.
+Incomplete scans stay on hold. The bundled SDK version is 0.29.0.

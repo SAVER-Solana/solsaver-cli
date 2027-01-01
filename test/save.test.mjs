@@ -12,7 +12,7 @@ import {claimWallet, exitCode, parseArgs} from '../cli/solsaver.mjs';
 import {reportOthers} from '../cli/scan.mjs';
 import {VerifyError} from '../cli/verify.mjs';
 
-const [SAVE, TRADES] = DEPOSIT_APPS;
+const [SAVE, KAMINO, TRADES] = DEPOSIT_APPS;
 const user = Keypair.generate(),
   wallet = user.publicKey.toBase58(),
   service = Keypair.generate().publicKey.toBase58(),
@@ -377,4 +377,66 @@ test('a refused check keeps what was already collected, and the exit code follow
     depositLine({...collected, state: 'skipped', reason: 'DEPOSIT_UNAVAILABLE'}, String),
     /order book cannot pay it out right now\. Nothing was signed/
   );
+});
+
+const atKamino = (extra = {}) => ({
+    kind: 'kamino-withdraw',
+    account,
+    reserve,
+    mint: USDC,
+    decimals: 6,
+    estimatedRaw: 1_000_000_000n,
+    limited: false,
+    ...extra
+  }),
+  withdrawn = {...settled, kind: 'kamino-withdraw', netRaw: '970000000', depositLamports: 0, returnedLamports: 24_165_120};
+async function kamino(options = {}, {deposits = [atKamino()], answer = 'CLAIM', rows = [withdrawn]} = {}) {
+  const lines = [],
+    calls = [];
+  const result = await claimDeposits(
+    KAMINO,
+    {wallet, deposits: [deposit(), ...deposits, trade()], saveDeposits: [deposit()]},
+    {address: wallet},
+    {
+      log: (l) => lines.push(l),
+      ask: async () => answer,
+      rpcUrl: RPC,
+      maxFeeBps: 1000,
+      direct: {
+        DIRECT_KINDS: {'kamino-withdraw': 300},
+        SECURITY_CODES: [],
+        claimDirect: async (o) => {
+          calls.push(o);
+          rows.forEach(o.onStep);
+          return rows;
+        }
+      },
+      authorityKeys: {mainnet: authorityKey},
+      authorizationBytes: authorization(),
+      ...options
+    }
+  );
+  return {result, lines: lines.join('\n'), calls};
+}
+test('a Kamino deposit is withdrawn on its own, and the SOL of the closed position is shown', async () => {
+  const {result, lines, calls} = await kamino();
+  assert.deepEqual(result, [withdrawn]);
+  assert.deepEqual([calls[0].kinds, calls[0].accounts], [['kamino-withdraw'], [account]]);
+  assert.match(lines, /Kamino is open, and a deposit earns until you withdraw it/);
+  assert.match(lines, /1000 USDC · service fee 30 USDC · you receive about 970 USDC/);
+  assert.match(lines, /\+970 USDC · 0\.02416512 SOL back from the closed position · SSS/);
+  assert.doesNotMatch(lines, /Save|old trades/);
+  assert.match(depositLine({...withdrawn, partial: true}, String), /stays at Kamino/);
+});
+test('Kamino deposits need their own flag, and count in the exit code', async () => {
+  assert.equal((await kamino({}, {answer: ''})).calls.length, 0);
+  assert.equal((await kamino({yes: true})).calls.length, 0);
+  assert.equal((await kamino({yes: true, allowed: true})).calls.length, 1);
+  assert.equal(parseArgs(['claim', '--keypair', 'f', '--yes', '--kamino']).options.kamino, true);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--kamino']), /--yes/);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--yes', '--kamino', '--every', '6h']), /leave out/);
+  const code = (extra) => exitCode({complete: true, ...extra});
+  assert.equal(code({kamino: [withdrawn]}), 0);
+  assert.equal(code({kamino: [{state: 'pending'}]}), 3);
+  assert.equal(code({kaminoError: 'x', refused: true}), 4);
 });

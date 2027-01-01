@@ -4,12 +4,12 @@ import {createHash} from 'node:crypto';
 import {join, isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const pinned = {
-  'package.json': '20b6297eacbf0f47efbd91caaa178e8d779445204de52ae1b57b5d1f99aefb3c',
+  'package.json': '35346b2b67ac8ad05e29f234fa5d9e4b352fb5c4b596d2c34c24803930022169',
   'index.js': '057baa674732df75cc69d28b15ecb17d10bb9c9481fef8af6e4eba1ce6c212d7',
   'auto.js': '4257c84ac50c41d793c01578c4095d858343fbfb12d524b6ab0f153adacde157',
-  'bulk.js': 'cf084ea20dda16573164e716ee8ceb46496fcbd0d92f7abe5d39c039a2f51ded',
-  'eligibility.js': '9fb21ea9468eb0357f2928cc4a0725786bf6009e47572073fe29b67bb20dd765',
-  'deposits.js': '35eb502cae447f74fc47ccf5d5473f8a2018e256e31775895943998bab1afcef',
+  'bulk.js': 'ac747e80001d394af716db84b25a18adea2aba0e1e9c085cb77bc5afbf5eaac3',
+  'eligibility.js': '3f3cdf2ae00526fc9148b13be1aee235cb2ddf4fef3ae0aa00db3be425101fbb',
+  'deposits.js': '967c77a1ed8af79cbc4f652889899ef404645d508cdfe94d3026e95d0b05a680',
   'routes.js': '4c7e96d233c9da5c8cbe0307e7c47b12d80cc0a3dceb359eef6a9353499f490d',
   'modules.js': '26cdd71fd8fd1a4746720ef0b6816d33e8c266ff8dfddffdde1d2f0c848edd45',
   'operator/package.json': '4887c93bc4fcc336ef9dd056a89236b48bfff7901b6ecf4a77f3908cef7c84a2',
