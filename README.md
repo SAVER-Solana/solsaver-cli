@@ -6,11 +6,23 @@ Open-source Solana CLI for reclaiming SOL from eligible empty token accounts and
 
 ## Quick start
 
-Node.js 22+ and the verified [GitHub release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest). Your key never leaves this computer.
+Node.js 22+ and the verified [GitHub release](https://github.com/SAVER-Solana/solsaver-cli/releases/latest). Start with a public address. Replace `YOUR_PUBLIC_ADDRESS` below. Scanning is free and needs no keypair.
+
+For a bot or dashboard that needs structured results, use the [SDK scan example](https://github.com/SAVER-Solana/solsaver-sdk#first-scan).
 
 ```sh
-node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS            # free, no key needed
+node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS
+```
+
+**Preview the first transaction** if you already use a local keypair. This checks the first batch without signing. Never export a seed phrase from a wallet app.
+
+```sh
 node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json --dry-run
+```
+
+**Start a real claim** only after reviewing the preview. Check the wallet, amounts and fees before confirming.
+
+```sh
 node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
 ```
 
