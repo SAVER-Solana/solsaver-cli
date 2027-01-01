@@ -36,9 +36,10 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
-import {claimFinds, claimOthers, claimSaveDeposits} from './direct.mjs';
+import {claimFinds, claimOthers} from './direct.mjs';
+import {DEPOSIT_APPS, claimDeposits} from './deposits.mjs';
 
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -86,7 +87,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
-    ...(command === 'claim' ? ['stake', 'finds', 'buffers', 'save'] : []),
+    ...(command === 'claim' ? ['stake', 'finds', 'buffers', 'save', 'trades'] : []),
     'yes',
     'dry-run',
     'help',
@@ -154,6 +155,10 @@ export function parseArgs(argv) {
     throw Error('Use --save together with --yes. Without --yes the client asks about Save deposits itself.');
   if (options.save && (options.job || options.every))
     throw Error("--save withdraws the keypair wallet's Save deposits once; leave out --job and --every.");
+  if (options.trades && !options.yes)
+    throw Error('Use --trades together with --yes. Without --yes the client asks about old trades itself.');
+  if (options.trades && (options.job || options.every))
+    throw Error("--trades collects the keypair wallet's tokens from old trades once; leave out --job and --every.");
   return {command, options};
 }
 
@@ -709,11 +714,13 @@ export function exitCode(final) {
     ...(Array.isArray(final?.stake) ? final.stake : []),
     ...(Array.isArray(final?.finds) ? final.finds : []),
     ...(Array.isArray(final?.buffers) ? final.buffers : []),
-    ...(Array.isArray(final?.save) ? final.save : [])
+    ...(Array.isArray(final?.save) ? final.save : []),
+    ...(Array.isArray(final?.deposits) ? final.deposits : [])
   ];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
-  const stopped = final?.stakeError || final?.findError || final?.bufferError || final?.saveError;
+  const stopped =
+    final?.stakeError || final?.findError || final?.bufferError || final?.saveError || final?.depositError;
   if (final?.dryRun || final?.nothingToClaim)
     return stake.some((r) => r.state !== 'settled') || stopped
       ? EXIT_CODES.partial
@@ -744,7 +751,8 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
                               then asks before signing. Then checks all 44 sources and offers what
                               it finds: creator fees, extra SOL, empty app accounts, deploy
-                              buffers, deposits in Save (formerly Solend). Lists what is left.
+                              buffers, deposits in Save (formerly Solend), tokens from
+                              old trades. Lists what is left.
   status <code>               Check a claim you started.
   modules                     List the 44 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -761,12 +769,14 @@ Common options
                               (3-20% fee, shown per find). Works with --every 6h or longer.
   --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
   --save                      With --yes: withdraw deposits in Save too (3% fee).
+  --trades                    With --yes: collect tokens from old trades on Serum and OpenBook v1
+                              too (10% fee) and close the empty accounts (20% fee).
   --json                      One JSON result on stdout, progress on stderr.
 
 More
   claim <code> --keypair <file>    Continue a claim started on solsaver.site.
   claim --min-net-sol <SOL>       Minimum after fees per transaction, also for stake, finds and buffers.
-                                   Save deposits pay out in their own token and are not included.
+                                   Deposits and old trades pay out in tokens and are not included.
   claim --parallel <1-8>           Transactions in flight at once (default 4).
   claim --keypair <file> --yes --every 6h --min-net-sol 0.01
                                    Bots: claim automatically, again every 6 hours.
@@ -919,23 +929,39 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
           ...(error instanceof VerifyError ? {refused: true} : {})
         };
       }
-      // Deposits in Save, from the same full check. Not after a refused check or an open transaction.
-      if (!result.refused && !result.bufferError && !result.buffers?.some((/** @type {any} */ r) => r.state === 'pending'))
+      // What is left in closed apps, from the same full check, one app at a time. Not after a refused
+      // check or an open transaction.
+      for (const app of DEPOSIT_APPS) {
+        if (
+          result.refused ||
+          result.bufferError ||
+          [result.buffers, result.save].some((rows) => rows?.some((/** @type {any} */ r) => r.state === 'pending'))
+        )
+          break;
+        /** @type {any[]} */
+        let rows = [];
         try {
-          const save = await claimSaveDeposits(full.report, signer, {...common, save: options.save === true});
-          if (save.length) {
-            result = {...result, save};
-            if (save.some((/** @type {any} */ r) => r.state === 'settled') && result.nothingToClaim)
-              result = {...result, nothingToClaim: undefined};
-          }
+          rows = await claimDeposits(app, full.report, signer, {
+            ...common,
+            allowed: options[app.flag] === true,
+            // Each rate is shown and answered for by itself. A cap given on the command line still holds.
+            maxFeeBps: own
+          });
         } catch (error) {
-          log('Save step stopped: ' + /** @type {Error} */ (error).message);
+          rows = /** @type {any} */ (error).rows ?? [];
+          log((app.flag === 'save' ? 'Save' : 'Old trades') + ' step stopped: ' + /** @type {Error} */ (error).message);
           result = {
             ...result,
-            saveError: /** @type {Error} */ (error).message,
+            [app.error]: /** @type {Error} */ (error).message,
             ...(error instanceof VerifyError ? {refused: true} : {})
           };
         }
+        if (rows.length) {
+          result = {...result, [app.result]: rows};
+          if (rows.some((/** @type {any} */ r) => r.state === 'settled') && result.nothingToClaim)
+            result = {...result, nothingToClaim: undefined};
+        }
+      }
     }
     return result;
   };

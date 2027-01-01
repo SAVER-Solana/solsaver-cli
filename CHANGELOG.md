@@ -2,6 +2,13 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.17.0
+
+- `claim --keypair` collects tokens that old trades on Serum and OpenBook v1 left at the market, and closes the empty accounts in the same run. It shows each account with the fee and what you receive, and asks first. With `--yes`, add `--trades`.
+- `scan` shows those tokens.
+- Claims that pay out in tokens now share one module, `cli/deposits.mjs`. The Save step works as before.
+- Bundles SDK 0.28.0, which rebuilds, compares and simulates each claim on your own RPC. The checks for the token claim, stake, finds and buffers are unchanged.
+
 ## 1.16.0
 
 - `claim --keypair` claims the other SOL finds of the full check itself: creator fees, extra SOL, empty app accounts, and, each after its own question, nonce accounts, retired vote accounts, Candy Machines, Magic Eden bidding wallets and wrapped SOL. Each find is shown with its amount and fee first.

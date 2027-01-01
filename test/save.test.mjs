@@ -6,11 +6,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import bs58 from 'bs58';
 import {Keypair} from '@solana/web3.js';
-import {claimSaveDeposits, directPolicy, saveLine, tokenAmount} from '../cli/direct.mjs';
+import {directPolicy} from '../cli/direct.mjs';
+import {DEPOSIT_APPS, claimDeposits, depositLine, tokenAmount} from '../cli/deposits.mjs';
 import {claimWallet, exitCode, parseArgs} from '../cli/solsaver.mjs';
 import {reportOthers} from '../cli/scan.mjs';
 import {VerifyError} from '../cli/verify.mjs';
 
+const [SAVE, TRADES] = DEPOSIT_APPS;
 const user = Keypair.generate(),
   wallet = user.publicKey.toBase58(),
   service = Keypair.generate().publicKey.toBase58(),
@@ -80,7 +82,8 @@ async function step(options = {}, {deposits = [deposit()], answer = 'CLAIM', row
       return rows;
     }
   };
-  const result = await claimSaveDeposits(
+  const result = await claimDeposits(
+    SAVE,
     {wallet, saveDeposits: deposits},
     {address: wallet},
     {
@@ -121,7 +124,7 @@ test('nothing is signed without a clear yes, above the fee cap or in a dry run',
     const {result, calls} = await step(options, io);
     assert.deepEqual([result, calls.length], [[], 0]);
   }
-  const {questions, calls} = await step({yes: true, save: true});
+  const {questions, calls} = await step({yes: true, allowed: true});
   assert.deepEqual([questions.length, calls.length], [0, 1]);
 });
 test('the recipient must be signed by the built-in key, unexpired and equal to a pinned wallet', async () => {
@@ -177,7 +180,7 @@ test('the key signs only what was simulated, and at most a small SOL cost', asyn
   await assert.rejects(run(-5000, Buffer.concat([message, Buffer.from([1])])), /SIMULATION_MISMATCH/);
 });
 test('every outcome says what happened and what to do', () => {
-  const line = (change) => saveLine({...settled, ...change}, (n) => n + ' lamports');
+  const line = (change) => depositLine({...settled, ...change}, (n) => n + ' lamports');
   assert.match(line({partial: true}), /rest is lent out and stays in Save/);
   assert.match(line({state: 'pending'}), /signed, outcome pending/);
   assert.match(line({state: 'failed', reason: 'x'}), /not confirmed \(x\)/);
@@ -215,6 +218,7 @@ test('claim --keypair offers the deposits after the full check, and not after a 
     full = {
       routes: {complete: true, modules, historyRows: 0, nonceRows: 0},
       claims: [],
+      modules: [{name: 'save-solend', findings: [{account: deposit().account}]}],
       saveDeposits: [deposit()],
       createReviewLink: async () => ({url: 'private'})
     };
@@ -277,4 +281,100 @@ test('reporting failure keeps the last signature and stops with a verification e
   const fail = Object.assign(Error('STEP_REPORT_FAILED'), {rows: [{state: 'pending', signature: 'sig123'}]});
   await assert.rejects(step({}, {fail}), e => e instanceof VerifyError &&
     /reporting stopped.*pending sig123/.test(e.message) && !/not signed/.test(e.message));
+});
+
+const trade = (extra = {}) => ({
+    kind: 'openorders-settle',
+    account,
+    source: 'serum-v3',
+    openOrders: 0,
+    lamports: 23_357_760n,
+    assets: [
+      {mint: USDC, decimals: 6, estimatedRaw: 100_000_000n},
+      {mint: SOL, decimals: 9, estimatedRaw: 2_000_000_000n}
+    ],
+    ...extra
+  }),
+  collected = {
+    kind: 'openorders-settle',
+    account,
+    state: 'settled',
+    signature: 'T'.repeat(88),
+    assets: [
+      {mint: USDC, decimals: 6, netRaw: '90000000', serviceRaw: '10000000'},
+      {mint: SOL, decimals: 9, netRaw: '1800000000', serviceRaw: '200000000'}
+    ],
+    depositLamports: 0
+  },
+  closed = {kind: 'openorders-close', account, state: 'settled', signature: 'U'.repeat(88), netLamports: '18680000'};
+async function trades(options = {}, {deposits = [trade()], answer = 'CLAIM', rows = [collected, closed], fail} = {}) {
+  const lines = [],
+    questions = [],
+    calls = [];
+  const run = claimDeposits(
+    TRADES,
+    {wallet, deposits: [deposit(), ...deposits], saveDeposits: [deposit()]},
+    {address: wallet},
+    {
+      log: (l) => lines.push(l),
+      ask: async (q) => (questions.push(q), answer),
+      rpcUrl: RPC,
+      maxFeeBps: 2000,
+      direct: {
+        DIRECT_KINDS: {'openorders-settle': 1000, 'openorders-close': 2000},
+        SECURITY_CODES: ['MESSAGE_CHANGED'],
+        claimDirect: async (o) => {
+          calls.push(o);
+          rows.forEach(o.onStep);
+          if (fail) throw fail;
+        }
+      },
+      authorityKeys: {mainnet: authorityKey},
+      authorizationBytes: authorization({maxFeeBps: 2000}),
+      ...options
+    }
+  );
+  return {result: await run.catch((e) => e), lines: lines.join('\n'), questions, calls};
+}
+test('tokens from old trades are collected and the empty account closed after one question', async () => {
+  const {result, lines, questions, calls} = await trades();
+  assert.deepEqual(result, [collected, closed]);
+  assert.match(lines, /100 USDC \+ 2 SOL · service fee 10 USDC \+ 0\.2 SOL · you receive about 90 USDC \+ 1\.8 SOL/);
+  assert.match(lines, /Each empty account is then closed: about 0\.02335776 SOL before a service fee of 20%/);
+  assert.match(lines, /Old trades .* \+90 USDC \+ 1\.8 SOL · TTT/);
+  assert.match(lines, /Empty Serum or OpenBook account .* \+0\.01868 SOL · UUU/);
+  assert.equal(questions.length, 1);
+  assert.deepEqual(calls[0].kinds, ['openorders-settle', 'openorders-close']);
+  assert.deepEqual(calls[0].accounts, [account], 'no other empty account is closed by this answer');
+});
+test('the close is left out when it is not shown, and old trades need their own flag', async () => {
+  const open = await trades({}, {deposits: [trade({openOrders: 2})]});
+  assert.match(open.lines, /2 open orders are cancelled first/);
+  assert.doesNotMatch(open.lines, /then closed/);
+  assert.deepEqual(open.calls[0].kinds, ['openorders-settle']);
+  assert.deepEqual((await trades({maxFeeBps: 1000})).calls[0].kinds, ['openorders-settle']);
+  assert.deepEqual(
+    (await trades({authorizationBytes: authorization({maxFeeBps: 1000})})).calls[0].kinds,
+    ['openorders-settle'],
+    'a lower signed rate wins'
+  );
+  assert.equal((await trades({yes: true})).calls.length, 0);
+  assert.equal((await trades({yes: true, allowed: true})).calls.length, 1);
+  assert.equal((await trades({maxFeeBps: 999})).calls.length, 0);
+  assert.equal(parseArgs(['claim', '--keypair', 'f', '--yes', '--trades']).options.trades, true);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--trades']), /--yes/);
+  assert.throws(() => parseArgs(['claim', '--keypair', 'f', '--yes', '--trades', '--every', '6h']), /leave out/);
+});
+test('a refused check keeps what was already collected, and the exit code follows', async () => {
+  const {result} = await trades({}, {rows: [collected], fail: Error('MESSAGE_CHANGED')});
+  assert.ok(result instanceof VerifyError);
+  assert.deepEqual(result.rows, [collected]);
+  const code = (extra) => exitCode({complete: true, ...extra});
+  assert.equal(code({deposits: [collected]}), 0);
+  assert.equal(code({deposits: [{state: 'pending'}]}), 3);
+  assert.equal(code({depositError: 'x', refused: true}), 4);
+  assert.match(
+    depositLine({...collected, state: 'skipped', reason: 'DEPOSIT_UNAVAILABLE'}, String),
+    /order book cannot pay it out right now\. Nothing was signed/
+  );
 });

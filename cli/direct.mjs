@@ -1,8 +1,8 @@
 // @ts-check
 // After the token claim: SOL outside token accounts that this client checks on its own before
 // signing: deactivated stake, the finds of the full check (creator fees, excess SOL, empty app
-// accounts and more), leftover program-deploy buffers and deposits in Save (formerly Solend), each
-// after its own question. The fee recipient and the highest
+// accounts and more) and leftover program-deploy buffers, each after its own question. Claims that
+// pay out in tokens are in deposits.mjs. The fee recipient and the highest
 // rate come from the authorization signed by the key built into this client, never from the
 // server's word.
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
@@ -78,7 +78,7 @@ export function stakeLine(row, sol) {
 
 /** A failed check in words, with its own exit code; any other error stays as it is.
  * @param {any} error @param {string} what @param {readonly string[]} securityCodes */
-function refusal(error, what, securityCodes) {
+export function refusal(error, what, securityCodes) {
   const code = /** @type {Error} */ (error).message;
   if (code === 'STEP_REPORT_FAILED') {
     const last = error.rows?.at(-1);
@@ -101,7 +101,7 @@ function refusal(error, what, securityCodes) {
 }
 
 /** The signed fee recipient and highest rate. @param {any} io */
-async function authorizeRecipient({fetcher, authorityKeys, pinnedServiceWallet, authorizationBytes}) {
+export async function authorizeRecipient({fetcher, authorityKeys, pinnedServiceWallet, authorizationBytes}) {
   // The same recipient rules as the token claim: a local authorization file or --service-wallet
   // given on the command line must agree with the signed authorization.
   let verified;
@@ -479,144 +479,6 @@ export async function claimFinds(
     if (rows.some((row) => row.state === 'pending')) break;
   }
   return rows;
-}
-
-const SYMBOLS = {
-  So11111111111111111111111111111111111111112: 'SOL',
-  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 'USDC',
-  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: 'USDT',
-  mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: 'mSOL',
-  J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: 'JitoSOL'
-};
-/** An exact token amount without floating point. @param {bigint} raw @param {number} decimals @param {string} mint */
-export function tokenAmount(raw, decimals, mint) {
-  const unit = 10n ** BigInt(decimals),
-    rest = String(raw % unit)
-      .padStart(decimals, '0')
-      .replace(/0+$/, '');
-  return raw / unit + (decimals && rest ? '.' + rest : '') + ' ' + (SYMBOLS[mint] ?? 'token ' + short(mint));
-}
-/** The most SOL one withdrawal may cost: up to two new token accounts and the network fee. */
-const SAVE_SOL_LIMIT = 6_100_000n;
-
-/** One line per deposit. @param {any} row @param {(lamports: bigint) => string} sol */
-export function saveLine(row, sol) {
-  const at = '  Save deposit ' + short(row.account);
-  if (row.state === 'settled')
-    return (
-      at +
-      ' · +' +
-      tokenAmount(BigInt(row.netRaw), row.decimals, row.mint) +
-      (row.partial ? ' (the free part; the rest is lent out and stays in Save)' : '') +
-      (row.depositLamports ? ' · ' + sol(BigInt(row.depositLamports)) + ' paid for new token accounts' : '') +
-      ' · ' +
-      row.signature
-    );
-  if (row.state === 'pending')
-    return at + ' · signed, outcome pending. Check the signature before retrying: ' + row.signature;
-  if (row.state === 'failed') return at + ' · not confirmed (' + row.reason + '). Run the same command again.';
-  if (row.reason === 'ACCOUNT_CHANGED')
-    return at + ' · changed while it was checked. Nothing was signed. Run the same command again.';
-  if (row.reason === 'SAVE_UNAVAILABLE')
-    return at + ' · Save cannot pay it out right now. Nothing was signed. Try again later.';
-  return at + ' · not withdrawn (' + row.reason + '), nothing was signed. Run the same command again.';
-}
-
-/**
- * Offers the wallet's deposits in Save and withdraws them after a yes. Each deposit is one checked
- * transaction, paid out in its own token.
- * @param {any} report the full SDK scan of the keypair wallet
- * @param {any} signer the keypair signer
- * @param {{log: (line: string) => void, ask: (q: string) => Promise<string>, sol?: (lamports: bigint) => string,
- *   yes?: boolean, save?: boolean, dryRun?: boolean, rpcUrl: string, maxFeeBps: number, fetcher?: typeof fetch,
- *   direct?: any, authorityKeys?: {mainnet?: string}, pinnedServiceWallet?: string, authorizationBytes?: Buffer}} io
- */
-export async function claimSaveDeposits(
-  report,
-  signer,
-  {
-    log,
-    ask,
-    sol = (n) => tokenAmount(n, 9, 'So11111111111111111111111111111111111111112'),
-    yes,
-    save,
-    dryRun,
-    rpcUrl,
-    maxFeeBps,
-    fetcher = fetch,
-    direct,
-    authorityKeys = BULK_AUTHORITY_KEYS,
-    pinnedServiceWallet,
-    authorizationBytes
-  }
-) {
-  const deposits = report?.saveDeposits || [];
-  if (!deposits.length) return [];
-  const {claimDirect, SECURITY_CODES, DIRECT_KINDS} = direct ?? (await import('solsaver-sdk/direct')),
-    bps = BigInt(DIRECT_KINDS['save-withdraw']),
-    them = deposits.length > 1 ? 'them' : 'it',
-    left = 'Save deposits left as they are';
-  log('');
-  log(
-    'Deposits in Save (formerly Solend), which is closing. Its website goes offline on 1 March 2027. Estimates:'
-  );
-  for (const d of deposits) {
-    const fee = (d.estimatedRaw * bps) / 10000n,
-      text = (/** @type {bigint} */ n) => tokenAmount(n, d.decimals, d.mint);
-    log(
-      '  ' +
-        text(d.estimatedRaw) +
-        ' · service fee ' +
-        text(fee) +
-        ' · you receive about ' +
-        text(d.estimatedRaw - fee) +
-        (d.limited ? ' · part of it is lent out and may be paid later' : '')
-    );
-  }
-  log(
-    'Service fee ' +
-      Number(bps) / 100 +
-      '%, taken from what is paid out. Network fees and any new token account are paid in SOL. One checked transaction per deposit.'
-  );
-  if (deposits.some((/** @type {any} */ d) => SYMBOLS[d.mint] === 'SOL'))
-    log('A SOL deposit arrives as wrapped SOL (WSOL). Unwrap it at https://solsaver.site at no charge.');
-  if (BigInt(maxFeeBps) < bps) {
-    log('That fee is above your --max-fee-percent. ' + left + '.');
-    return [];
-  }
-  if (dryRun) {
-    log('Dry run: nothing was withdrawn from Save.');
-    return [];
-  }
-  if (yes && !save) {
-    log(left + ': --yes covers token accounts only. Add --save to withdraw ' + them + ' too.');
-    return [];
-  }
-  if (!yes && (await ask('Type CLAIM to withdraw ' + them + ', or press Enter to skip: ')).trim() !== 'CLAIM') {
-    log(left + '.');
-    return [];
-  }
-  const authorization = await authorizeRecipient({
-    fetcher,
-    authorityKeys,
-    pinnedServiceWallet,
-    authorizationBytes
-  });
-  try {
-    const policy = directPolicy(signer, rpcUrl, fetcher, -SAVE_SOL_LIMIT, undefined);
-    return await claimDirect({
-      report,
-      signer: policy.signer,
-      kinds: ['save-withdraw'],
-      rpc: rpcUrl,
-      serviceWallet: authorization.serviceWallet,
-      maxFeeBps: Math.min(maxFeeBps, authorization.maxFeeBps),
-      fetcher: policy.fetcher,
-      onStep: (/** @type {any} */ row) => log(saveLine(row, sol))
-    });
-  } catch (error) {
-    throw refusal(error, 'Save withdrawal', SECURITY_CODES);
-  }
 }
 
 // SDK 0.19.0 validates the exact wallet delta in its final simulation, but has no

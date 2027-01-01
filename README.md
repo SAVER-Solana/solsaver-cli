@@ -36,7 +36,7 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --every 6h --min-net-
 
 Every 6 hours it scans the wallet and claims when at least 0.01 SOL would reach you after fees. Each round runs the same checks before signing; a failed check stops it instead of retrying. Use a process manager (systemd, pm2, a container) to keep it running.
 
-The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers and Save deposits require a manual full scan.
+The minimum applies to **each transaction**, including the last small batch. A low batch is not signed: a single claim stops there, and the timer leaves it for a later round. Stake and buffers are checked individually and skipped below the minimum. The timer runs sequentially and only includes stake with `--stake`. Buffers, Save deposits and old trades require a manual full scan.
 
 Use one host per wallet and persist `~/.solsaver/auto` privately across restarts. The timer saves the private status path and local signature before sending. If submission is uncertain, restart the same timer on the same host. It must see matching settlement and independent RPC finality before another round. A stale `.lock` directory after a crash requires confirming the previous process is gone before removing **only the empty lock directory**. Keep the receipt file. If a receipt expires or fails, stop and reconcile manually before resuming.
 
@@ -76,9 +76,26 @@ node solsaver-cli.cjs claim --keypair /path/bot.json --yes --save   # without qu
 
 Save upgraded its program on 28 December 2026 and that version is not published. We tested this step against the program built from its public source, not with a real deposit. The simulation on your RPC runs the live program, and a result that differs is never signed.
 
+## Collect tokens from old Serum and OpenBook trades
+
+A trade on Serum or OpenBook v1 paid out to an account at the market, not to your wallet. A second step, "settle", moved the tokens home, and the sites that offered it are gone. From CLI 1.17.0, `claim --keypair` lists what is still there after the full check and asks before it collects it:
+
+```sh
+node solsaver-cli.cjs scan YOUR_PUBLIC_ADDRESS            # shows the tokens, no key needed
+node solsaver-cli.cjs claim --keypair ~/.config/solana/id.json
+node solsaver-cli.cjs claim --keypair /path/bot.json --yes --trades   # without questions
+```
+
+- The service fee is 10%, taken from the tokens that are paid out. Each empty account is then closed in the same run: about 0.023 SOL, with a 20% fee.
+- Orders that are still open are cancelled first. Such an account is closed the next time you run the command.
+- SOL arrives as wrapped SOL (WSOL), which you can unwrap at solsaver.site at no charge. The network fee, and the deposit for a new token account when one is needed, are paid in SOL.
+- The client reads the account and its market from your RPC, rebuilds the transaction, compares every byte, simulates it and only then signs.
+
+We ran this step against the compiled OpenBook v1 program in a local runtime, not with a real account on mainnet. The simulation on your RPC runs the live program, and a result that differs is never signed.
+
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.27.0 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.28.0 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -143,7 +160,9 @@ transactions, never the key. Before it signs anything, it checks each transactio
   their own transactions the same way: only the stake withdrawal or the loader's buffer close,
   paying to your wallet, plus one service-share transfer. The step for other finds allows only the one
   claim it rebuilt from your RPC, paid to your wallet, plus one service-share transfer. The Save step allows only the withdrawal
-  of your own deposit to your own token account, plus one service-share transfer in that token.
+  of your own deposit to your own token account, plus one service-share transfer in that token. The step for old
+  trades allows only cancelling your own orders and settling your own account to your own token accounts, plus one
+  service-share transfer per token.
 - **Against the chain.** It reads every account from the RPC you choose (`--rpc`) and recomputes
   the gross amount, the network fee and the service share, which must stay within the signed rate.
 - **Simulation.** It simulates the exact message and compares every balance change.
@@ -239,8 +258,9 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | `--finds` | With `--yes`: also claim creator fees, extra SOL and empty app accounts from the full check (3-20% fee, shown per find). Works with `--every 6h` or longer. Finds that end something, such as nonce accounts, are never claimed without your own answer |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--save` | With `--yes`: also withdraw deposits in Save (3% fee) |
+| `--trades` | With `--yes`: also collect tokens from old trades on Serum and OpenBook v1 (10% fee) and close the empty accounts (20% fee) |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
-| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake, finds and buffers. Save deposits pay out in their own token and are not included |
+| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake, finds and buffers. Save deposits and old trades pay out in tokens and are not included |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
@@ -264,7 +284,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 - 10% on the first 10 SOL recovered.
 - 5% on the portion above 10 SOL.
-- Deactivated stake, extra SOL on active stake and unstaked SOL: 3%. Creator fees, empty app accounts, nonce accounts and program-deploy buffers: 20%. Pump.fun trading accounts and retired vote accounts: 10%. Deposits in Save: 3%. Unwrapping wrapped SOL: free.
+- Deactivated stake, extra SOL on active stake and unstaked SOL: 3%. Creator fees, empty app accounts, nonce accounts and program-deploy buffers: 20%. Pump.fun trading accounts and retired vote accounts: 10%. Deposits in Save: 3%. Tokens from old Serum and OpenBook trades: 10%. Unwrapping wrapped SOL: free.
 - Free scanning.
 - No upfront payment: the fee is taken inside each claim transaction.
 
@@ -302,4 +322,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.27.0.
+Incomplete scans stay on hold. The bundled SDK version is 0.28.0.

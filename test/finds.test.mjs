@@ -8,6 +8,7 @@ import bs58 from 'bs58';
 import {Keypair} from '@solana/web3.js';
 import {DIRECT_KINDS, ROUTINE_KINDS} from 'solsaver-sdk/direct';
 import {claimFinds, findLine, findsOf} from '../cli/direct.mjs';
+import {DEPOSIT_APPS} from '../cli/deposits.mjs';
 import {autoClaim, claimWallet, exitCode, parseArgs} from '../cli/solsaver.mjs';
 import {reportOthers} from '../cli/scan.mjs';
 import {VerifyError} from '../cli/verify.mjs';
@@ -73,7 +74,7 @@ async function step(claims, io = {}, {fail, state = 'settled', maxFeeBps = 2000}
 }
 
 test('the client knows every kind of the SDK that has no step of its own', () => {
-  const own = ['stake-withdraw', 'buffer-close', 'save-withdraw'];
+  const own = ['stake-withdraw', 'buffer-close', ...DEPOSIT_APPS.map((app) => app.kind)];
   const kinds = Object.keys(DIRECT_KINDS).filter((k) => !own.includes(k));
   assert.equal(findsOf({claims: kinds.map((k) => claim(k))}).length, kinds.length);
 });
