@@ -36,9 +36,9 @@ import {verifyRecipientAuthorization} from './recipient-authorization.mjs';
 import {BULK_AUTHORITY_KEYS} from './authority.mjs';
 import {formatPercent, pricingSentence} from './pricing.mjs';
 import {findJob, reportOthers} from './scan.mjs';
-import {claimOthers, claimSaveDeposits} from './direct.mjs';
+import {claimFinds, claimOthers, claimSaveDeposits} from './direct.mjs';
 
-const VERSION = '1.15.1';
+const VERSION = '1.16.0';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -86,7 +86,7 @@ export function parseArgs(argv) {
     options = /** @type {Record<string, string | boolean>} */ ({});
   const flags = new Set([
     ...(command === 'scan' ? ['review', 'quote'] : []),
-    ...(command === 'claim' ? ['stake', 'buffers', 'save'] : []),
+    ...(command === 'claim' ? ['stake', 'finds', 'buffers', 'save'] : []),
     'yes',
     'dry-run',
     'help',
@@ -139,6 +139,11 @@ export function parseArgs(argv) {
   if (options.stake && !options.yes)
     throw Error('Use --stake together with --yes. Without --yes the client asks about stake itself.');
   if (options.stake && options.job) throw Error('--stake claims the keypair wallet; leave out --job.');
+  if (options.finds && !options.yes)
+    throw Error('Use --finds together with --yes. Without --yes the client asks about each find itself.');
+  if (options.finds && options.job) throw Error('--finds claims the keypair wallet; leave out --job.');
+  if (options.finds && options.every && intervalMs(String(options.every)) < FULL_CHECK_MS)
+    throw Error('--finds runs the full check every round. Use --every 6h or longer with it.');
   if (options.buffers && !options.yes)
     throw Error('Use --buffers together with --yes. Without --yes the client asks about buffers itself.');
   if (options.buffers && (options.job || options.every))
@@ -152,6 +157,8 @@ export function parseArgs(argv) {
   return {command, options};
 }
 
+/** The shortest interval for rounds that check all sources. */
+const FULL_CHECK_MS = 6 * 3600000;
 /** --every 6h → milliseconds. From 10 minutes to 30 days. */
 export function intervalMs(/** @type {string} */ value) {
   const m = /^([1-9]\d{0,4})(m|h|d)$/.exec(value);
@@ -700,13 +707,15 @@ export const EXIT_CODES = Object.freeze({
 export function exitCode(final) {
   const stake = [
     ...(Array.isArray(final?.stake) ? final.stake : []),
+    ...(Array.isArray(final?.finds) ? final.finds : []),
     ...(Array.isArray(final?.buffers) ? final.buffers : []),
     ...(Array.isArray(final?.save) ? final.save : [])
   ];
   if (stake.some((/** @type {any} */ r) => r.state === 'pending')) return EXIT_CODES.pending;
   if (final?.refused) return EXIT_CODES.refused;
+  const stopped = final?.stakeError || final?.findError || final?.bufferError || final?.saveError;
   if (final?.dryRun || final?.nothingToClaim)
-    return stake.some((r) => r.state !== 'settled') || final?.stakeError || final?.bufferError || final?.saveError
+    return stake.some((r) => r.state !== 'settled') || stopped
       ? EXIT_CODES.partial
       : EXIT_CODES.done;
   const states = final?.states || {},
@@ -715,7 +724,7 @@ export function exitCode(final) {
   if (final?.failed?.transactions || final?.skipped || stake.some((r) => r.state === 'failed'))
     return EXIT_CODES.partial;
   // Stake checked but not withdrawn (a lockup, a changed account, a failed read) is still there.
-  if (stake.some((r) => r.state === 'skipped') || final?.stakeError || final?.bufferError || final?.saveError)
+  if (stake.some((r) => r.state === 'skipped') || stopped)
     return EXIT_CODES.partial;
   return final?.complete ? EXIT_CODES.done : EXIT_CODES.pending;
 }
@@ -733,9 +742,9 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 
   scan <address>              See what a wallet can recover. Free, no key needed.
   claim --keypair <file>      Claim token accounts and deactivated stake: shows amounts and fees,
-                              then asks before signing. Then checks all 44 sources, offers to
-                              close leftover program-deploy buffers and to withdraw deposits in
-                              Save (formerly Solend), and lists what is left.
+                              then asks before signing. Then checks all 44 sources and offers what
+                              it finds: creator fees, extra SOL, empty app accounts, deploy
+                              buffers, deposits in Save (formerly Solend). Lists what is left.
   status <code>               Check a claim you started.
   modules                     List the 44 sources a full scan checks.
   operator                    Single-use recovery paths for bots (see the SDK guide).
@@ -743,21 +752,25 @@ const HELP = `SOLSAVER ${VERSION} · find and claim forgotten SOL. Your key neve
 Common options
   --dry-run                   Check the first transaction without signing.
   --rpc <url>                 Your own RPC for the checks (or set SOLSAVER_RPC).
-  --max-fee-percent <n>       Refuse a higher service rate (default 10; 20 for deploy buffers).
-  --yes                       Do not ask before the token claim (needs --keypair). Leaves stake,
-                              deploy buffers and Save deposits alone.
+  --max-fee-percent <n>       Refuse a higher service rate (default 10; 20 for finds of the
+                              full check and deploy buffers, which show their own rate).
+  --yes                       Do not ask before the token claim (needs --keypair). Leaves the rest
+                              alone unless it is named below.
   --stake                     With --yes: withdraw deactivated stake too (3% fee).
+  --finds                     With --yes: claim creator fees, extra SOL and empty app accounts too
+                              (3-20% fee, shown per find). Works with --every 6h or longer.
   --buffers                   With --yes: close leftover program-deploy buffers too (20% fee).
   --save                      With --yes: withdraw deposits in Save too (3% fee).
   --json                      One JSON result on stdout, progress on stderr.
 
 More
   claim <code> --keypair <file>    Continue a claim started on solsaver.site.
-  claim --min-net-sol <SOL>       Minimum after fees per transaction, including stake and buffers.
+  claim --min-net-sol <SOL>       Minimum after fees per transaction, also for stake, finds and buffers.
                                    Save deposits pay out in their own token and are not included.
   claim --parallel <1-8>           Transactions in flight at once (default 4).
   claim --keypair <file> --yes --every 6h --min-net-sol 0.01
                                    Bots: claim automatically, again every 6 hours.
+                                   Add --finds for creator fees and every other routine find.
   scan <address> --review          A private link to review the finds in a browser.
   scan <address> --quote --max-fee-percent 10 --min-net-lamports 1000000
   --service-wallet, --recipient-authorization    Pin the fee recipient yourself.
@@ -842,17 +855,44 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
         stakeError: stakeError.message,
         ...(stakeError instanceof VerifyError ? {refused: true} : {})
       };
-    // Last, everything else: the full check. An automatic round leaves it out to stay fast, and a
-    // dry run, which signs nothing, leaves it out too: it starts with a signed proof.
-    if (!options.auto && !options['dry-run'] && !stakeError && !stake.some((r) => r.state === 'pending')) {
+    // Last, everything else: the full check. An automatic round leaves it out to stay fast unless the
+    // owner asked for the finds, and a dry run, which signs nothing, leaves it out too: it starts
+    // with a signed proof.
+    if ((!options.auto || options.finds) && !options['dry-run'] && !stakeError && !stake.some((r) => r.state === 'pending')) {
       const full = /** @type {{report?: any}} */ ({}),
         others = await reportOthers(signer.address, signer, {
           log,
           sdk,
-          interactive: process.stderr.isTTY === true && options.json !== true,
+          interactive: process.stderr.isTTY === true && options.json !== true && !options.auto,
           keep: full
         });
       if (others) result = {...result, fullScan: others};
+      const own = options['max-fee-percent'] === undefined ? 2000 : common.maxFeeBps;
+      /** @type {any[]} */
+      let finds = [];
+      try {
+        finds = await claimFinds(full.finds, signer, {
+          ...common,
+          finds: options.finds === true,
+          // The rate is shown per find. A cap given on the command line still holds.
+          maxFeeBps: own
+        });
+      } catch (error) {
+        finds = /** @type {any} */ (error).rows ?? [];
+        log('Claim of other finds stopped: ' + /** @type {Error} */ (error).message);
+        result = {
+          ...result,
+          findError: /** @type {Error} */ (error).message,
+          ...(error instanceof VerifyError ? {refused: true} : {})
+        };
+      }
+      if (finds.length) {
+        result = {...result, finds};
+        if (finds.some((r) => r.state === 'settled') && result.nothingToClaim)
+          result = {...result, nothingToClaim: undefined};
+      }
+      // After a refused check or with a transaction still open, nothing more is signed.
+      if (result.findError || finds.some((r) => r.state === 'pending') || options.auto) return result;
       // Leftover deploy buffers show up only in that full check: their own question, their own checks.
       try {
         const buffers = await claimOthers(full.report, signer, {
@@ -860,7 +900,7 @@ export async function claimWallet(options, {log, ask, sdk, run = claim, direct, 
           kind: 'buffer-close',
           stake: options.buffers === true,
           // The rate is shown and answered for by itself. A cap given on the command line still holds.
-          maxFeeBps: options['max-fee-percent'] === undefined ? 2000 : common.maxFeeBps,
+          maxFeeBps: own,
           ...(process.stderr.isTTY === true && options.json !== true
             ? {reviewLink: () => full.report.createReviewLink()}
             : {})
@@ -996,7 +1036,7 @@ export async function autoClaim(
       const result = await run({...once, auto: true}, {log, ask});
       // A refused check in the stake step after a token claim comes back in the result: it stops
       // the timer exactly like one thrown before anything was claimed.
-      if (result?.refused) throw new VerifyError(result.stakeError);
+      if (result?.refused) throw new VerifyError(result.stakeError ?? result.findError);
       if (exitCode(result) === EXIT_CODES.pending) {
         log('Automatic claims stopped. Reconcile outstanding transactions before continuing.');
         return EXIT_CODES.pending;

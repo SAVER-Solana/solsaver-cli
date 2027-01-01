@@ -192,7 +192,7 @@ test('locked positions are inventory until LP fees are available, and incomplete
   assert.equal(await read(), 'hold');
 });
 
-test('stake-only scans show exact amounts without suggesting CLI withdrawal of active stake', async (t) => {
+test('stake-only scans show exact amounts and that the wallet file can claim them', async (t) => {
   const { modules } = fixture(t);
   const stake = modules['stake-withdraw-authority'];
   stake.findings = [{ account: wallet, lamports: 1234567891, excessLamports: 1000001 }];
@@ -205,7 +205,7 @@ test('stake-only scans show exact amounts without suggesting CLI withdrawal of a
   assert.equal(result.bulk.bulkGrossLamports, '0');
   await scan(false);
   assert.match(lines.join(' '), /0\.001000001 SOL/);
-  assert.doesNotMatch(lines.join(' '), /claim --keypair/);
+  assert.match(lines.join(' '), /in 1 other find\. .*claim --keypair/);
   stake.findings = [{ account: wallet, lamports: 1234567891, withdrawable: true }];
   lines.length = 0;
   await scan(false);

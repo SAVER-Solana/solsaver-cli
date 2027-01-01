@@ -2,6 +2,13 @@
 
 Releases are named `cli-` plus the first 12 hex digits of the file's SHA-256.
 
+## 1.16.0
+
+- `claim --keypair` claims the other SOL finds of the full check itself: creator fees, extra SOL, empty app accounts, and, each after its own question, nonce accounts, retired vote accounts, Candy Machines, Magic Eden bidding wallets and wrapped SOL. Each find is shown with its amount and fee first.
+- `--yes --finds` claims the routine finds without asking, also with `--every 6h` or longer. Finds that end something always need your own answer.
+- `scan` shows how much the wallet file can claim besides token accounts.
+- Bundles SDK 0.27.0, which rebuilds, compares and simulates each claim on your own RPC. The checks for the token claim, stake, buffers and Save are unchanged.
+
 ## 1.15.1
 
 - SDK 0.25.1 verifies the signature on each direct withdrawal status check and stops on pending submissions.

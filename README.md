@@ -42,6 +42,22 @@ Use one host per wallet and persist `~/.solsaver/auto` privately across restarts
 
 Using Phantom, Solflare or a hardware wallet? Claim at [solsaver.site](https://solsaver.site) instead. Never export a private key or seed phrase to use this tool.
 
+## Claim the finds of the full check
+
+From CLI 1.16.0, `claim --keypair` claims the other SOL finds itself. After the token claim it checks all 44 sources, shows each find with its amount and fee, and asks before it signs:
+
+- **Creator fees paid in SOL:** Pump.fun with PumpSwap, LaunchLab, and the creator share of Meteora surplus.
+- **Extra SOL:** above an active stake delegation or above the rent of a token mint you control, and unstaked SOL at Marinade.
+- **Empty accounts:** Serum and OpenBook, marginfi, Mango, Kamino farms, Jupiter DCA, Jito tips, Pump.fun trading accounts and deactivated lookup tables.
+
+Finds that end something are asked about one kind at a time: nonce accounts, the vote account of a retired validator, Candy Machines, a Magic Eden bidding wallet and wrapped SOL.
+
+For a token creator or a bot, this collects the routine finds on a timer:
+
+```sh
+node solsaver-cli.cjs claim --keypair /path/bot.json --yes --finds --every 6h --min-net-sol 0.01
+```
+
 ## Withdraw deposits from Save (formerly Solend)
 
 Save announced in December 2026 that it is closing. Its website goes offline on 1 March 2027. After that, a deposit can only be withdrawn on chain. From CLI 1.15.0, `claim --keypair` lists your deposits after the full check and asks before it withdraws them:
@@ -62,7 +78,7 @@ Save upgraded its program on 28 December 2026 and that version is not published.
 
 ## Operator · explicit single-use permissions
 
-The CLI download bundles the SDK 0.25.1 operator. Check all 44 modules offline first.
+The CLI download bundles the SDK 0.27.0 operator. Check all 44 modules offline first.
 
 ```sh
 node solsaver-cli.cjs operator coverage
@@ -92,9 +108,9 @@ Coverage needs no credentials. For a private quote configure the adapter and env
 - Process hundreds or thousands of accounts in batches of up to 48 accounts per transaction, subject to transaction limits.
 - Verify each transaction independently against your chosen Solana RPC, simulate it and sign locally.
 - Resume interrupted recovery jobs and report results as JSON for automation.
-- Withdraw deactivated stake (3% fee) and close leftover program-deploy buffers (20% fee) from the same wallet, each after its own question.
+- Withdraw deactivated stake (3% fee), claim creator fees, extra SOL and empty app accounts (3-20% fee), and close leftover program-deploy buffers (20% fee) from the same wallet, each after its own question.
 
-This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. Besides token accounts, `claim --keypair` withdraws deactivated stake and closes leftover program-deploy buffers and withdraws Save deposits. Other supported sources, such as nonce accounts or creator fees, are listed after the full check for review in a wallet app on the website.
+This CLI can scan, quote and claim on its own (`claim --keypair`), or continue a bulk job started on the [SOLSAVER website](https://solsaver.site). Scanning is free. Besides token accounts, `claim --keypair` withdraws deactivated stake and closes leftover program-deploy buffers and withdraws Save deposits. It also claims the other SOL finds of the full check, such as creator fees and nonce accounts. What needs a wallet app (fees paid in tokens, liquidity positions, NFTs and burns) is listed for review on the website.
 
 Use the CLI with an existing local keypair file on a trusted computer. If you use a browser wallet or hardware wallet, use the website's wallet approval flow. Never export a private key or seed phrase to use this tool.
 
@@ -125,7 +141,8 @@ transactions, never the key. Before it signs anything, it checks each transactio
   account closures or excess-rent withdrawals paying **to your wallet**, plus exactly one transfer
   of the service share. Anything else stops it before signing. The stake and buffer steps rebuild
   their own transactions the same way: only the stake withdrawal or the loader's buffer close,
-  paying to your wallet, plus one service-share transfer. The Save step allows only the withdrawal
+  paying to your wallet, plus one service-share transfer. The step for other finds allows only the one
+  claim it rebuilt from your RPC, paid to your wallet, plus one service-share transfer. The Save step allows only the withdrawal
   of your own deposit to your own token account, plus one service-share transfer in that token.
 - **Against the chain.** It reads every account from the RPC you choose (`--rpc`) and recomputes
   the gross amount, the network fee and the service share, which must stay within the signed rate.
@@ -214,15 +231,16 @@ withdrawn, skipped because they changed, or failed, and what to do next.
 | --- | --- |
 | `--rpc <url>` | Your own RPC for every check (recommended at this size). Default: public mainnet |
 | `--parallel <1-8>` | Transactions in flight at once. Default 4 |
-| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10 (20 for deploy buffers, which have their own question). At most two decimal places, no rounding |
+| `--max-fee-percent <n>` | Refuse any service rate above this. Default 10 (20 for finds of the full check and deploy buffers, which show their own rate). At most two decimal places, no rounding |
 | `--service-wallet <address>` | Pin the recipient yourself as well |
 | `--recipient-authorization <file>` | Use a signed authorization file instead of fetching it |
-| `--yes` | Skip the `CLAIM` prompt for token accounts. Deactivated stake, deploy buffers and Save deposits are left alone |
+| `--yes` | Skip the `CLAIM` prompt for token accounts. Everything else is left alone unless you name it |
 | `--stake` | With `--yes`: also withdraw deactivated stake (3% fee) |
+| `--finds` | With `--yes`: also claim creator fees, extra SOL and empty app accounts from the full check (3-20% fee, shown per find). Works with `--every 6h` or longer. Finds that end something, such as nonce accounts, are never claimed without your own answer |
 | `--buffers` | With `--yes`: also close leftover program-deploy buffers (20% fee). Buffers used in the last 7 days are skipped |
 | `--save` | With `--yes`: also withdraw deposits in Save (3% fee) |
 | `--every <10m-30d>` | Repeat the claim on this interval (needs `--yes`). A failed security check stops it |
-| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake and buffers. Save deposits pay out in their own token and are not included |
+| `--min-net-sol <SOL>` | Minimum net per transaction after fees, including resumed jobs, stake, finds and buffers. Save deposits pay out in their own token and are not included |
 | `--json` | Print one JSON result on stdout (progress goes to stderr), for scripts and monitoring |
 
 The RPC URL can also come from the `SOLSAVER_RPC` environment variable. Only its host is ever
@@ -246,7 +264,7 @@ printed, so an API key in the URL does not end up in logs or screenshots.
 
 - 10% on the first 10 SOL recovered.
 - 5% on the portion above 10 SOL.
-- Deactivated stake: 3%. Leftover program-deploy buffers: 20%. Deposits in Save: 3%.
+- Deactivated stake, extra SOL on active stake and unstaked SOL: 3%. Creator fees, empty app accounts, nonce accounts and program-deploy buffers: 20%. Pump.fun trading accounts and retired vote accounts: 10%. Deposits in Save: 3%. Unwrapping wrapped SOL: free.
 - Free scanning.
 - No upfront payment: the fee is taken inside each claim transaction.
 
@@ -284,4 +302,4 @@ standard website rates instead, without a volume discount.
 
 CLI 1.11.1 uses the shared discovery rules in `cli/eligibility.mjs` for module reports.
 An owner review is a prompt to inspect a finding. It does not authorize an automatic claim.
-Incomplete scans stay on hold. The bundled SDK version is 0.25.1.
+Incomplete scans stay on hold. The bundled SDK version is 0.27.0.

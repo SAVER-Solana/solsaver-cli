@@ -1,5 +1,5 @@
 import {classifyModule} from './eligibility.mjs';
-import {tokenAmount} from './direct.mjs';
+import {findsOf, tokenAmount} from './direct.mjs';
 import {scanFull, expectedModules} from 'solsaver-sdk';
 
 // Exact lamports as SOL, without floating point.
@@ -140,7 +140,16 @@ export async function runScan(options, terminal = process.stderr, output = conso
     if (inventory.length)
       output('Other holdings: ' + inventory.map((m) => m.name + ' ' + m.findings).join(', '));
     output('');
-    if (accounts || save.length || result.claims.some((claim) => claim.kind === 'stake-withdraw' || claim.kind === 'buffer-close'))
+    const finds = findsOf(result);
+    if (finds.length)
+      output(
+        'Claimable with the wallet file too: about ' +
+          amount(finds.reduce((n, c) => n + c.lamports, 0n).toString()) +
+          ' SOL before fees, in ' +
+          finds.length +
+          (finds.length === 1 ? ' other find.' : ' other finds.')
+      );
+    if (accounts || save.length || result.claims.length)
       output('Claim with the wallet file on this computer:  claim --keypair <file>');
     if (routes.ownerReview || result.stakeLamports > 0n)
       output('Review with a wallet app at https://solsaver.site or run scan <address> --review in a private terminal.');
@@ -262,6 +271,7 @@ export async function findJob(wallet, {maxFeeBps, minNetLamports = 1n, log, sol,
  */
 export async function reportOthers(wallet, signer, {log, sdk, interactive = false, keep = {}}) {
   delete keep.report;
+  delete keep.finds;
   log('');
   log(
     'Checking all ' +
@@ -286,15 +296,25 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     );
     return null;
   }
-  // Buffers and Save deposits this client can claim itself are offered on their own, after this list.
+  // What this client can claim itself is offered on its own, after this list.
   const direct = (result.claims || []).some((/** @type {any} */ c) => c.kind === 'buffer-close'),
     // Save positions with a loan are not among these and stay on the list for review.
-    saved = new Set((result.saveDeposits || []).map((/** @type {any} */ d) => d.account)).size;
+    saved = new Set((result.saveDeposits || []).map((/** @type {any} */ d) => d.account)).size,
+    finds = new Set(findsOf(result).map((/** @type {any} */ c) => c.account)),
+    // A source leaves the list only when every one of its finds is offered here.
+    offered = (/** @type {string} */ name) => {
+      const rows = (result.modules || []).find((/** @type {any} */ m) => m.name === name)?.findings || [];
+      return rows.length > 0 && rows.every((/** @type {any} */ f) => finds.has(f.account));
+    };
+  // Each find is read again on this computer's RPC, so a source that did not finish holds back only
+  // its own finds, not those of the others.
+  keep.finds = result;
   const routes = reviewRoutes(result),
     review = routes.modules.filter(
       (/** @type {any} */ m) =>
         m.route === 'owner-review' &&
         !(direct && m.name === 'program-buffers') &&
+        !offered(m.name) &&
         !(saved && m.name === 'save-solend' && m.findings === saved)
     );
   if (!routes.complete) {
@@ -306,19 +326,21 @@ export async function reportOthers(wallet, signer, {log, sdk, interactive = fals
     return {complete: false, review: [], nonceAccounts: routes.nonceRows};
   }
   keep.report = result;
-  if (review.length || routes.nonceRows || routes.historyRows || result.closeOnlyReviewAccounts || result.withheldReviewAccounts) {
+  const nonces = (result.history?.nonces || []).filter((/** @type {any} */ n) => finds.has(n.account)).length,
+    nonceRows = routes.nonceRows - nonces;
+  if (review.length || nonceRows > 0 || routes.historyRows || result.closeOnlyReviewAccounts || result.withheldReviewAccounts) {
     // Records, not amounts: only the review shows which of them can be claimed.
     log('Other sources hold records for this wallet. Not all can be claimed; a wallet app shows which:');
     showWebAccounts(result, log);
     if (routes.historyRows) log('  history rows  ' + routes.historyRows);
     for (const m of review) log('  ' + m.name + '  ' + m.findings);
-    if (routes.nonceRows) log('  nonce accounts  ' + routes.nonceRows);
+    if (nonceRows > 0) log('  nonce accounts  ' + nonceRows);
     if (interactive) {
       const link = await result.createReviewLink({claimAll: true}).catch(() => null);
       if (link) log('Claim the rest in your wallet app (one time, opens Claim all when you connect this wallet): ' + link.url);
       else log('Review them at https://solsaver.site.');
     } else log('Review them at https://solsaver.site.');
-  } else if (routes.complete && !direct && !saved)
+  } else if (routes.complete && !direct && !saved && !finds.size)
     log('Nothing else found in the ' + expectedModules.length + ' sources.');
   return {
     complete: routes.complete,
