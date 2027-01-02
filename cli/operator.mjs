@@ -17,6 +17,12 @@ const pinned = {
   'operator/cli.mjs': '771af8479468945b96895920896e84df9d5818cd504f269d3bf3e2aff25b28ce',
   'operator/index.mjs': 'a5a23809f28aaa42886945fdaa232489ac7e0040c2fc80283e2a742b96c8b413',
   'operator/verify.mjs': '1798b1b684b14b0831978550a38b994651336ed7fd38384bf898bbeef890bd64',
+  'operator/direct.mjs': 'c29e03963cd03a3eef085fa2ed0313d7e9ea6a2dbd0d119b85de4b7628805f59',
+  'operator/finds.mjs': 'ae8568674df6cd809c72d54324cb2d1247e41703ee3f4a5bd93e78c5ba637d4b',
+  'operator/tokens.mjs': 'cc98f2e0ed5b8a3ab73ad96262bfbc3b53f5002ded6f69a5d9d75eebc57bead1',
+  'operator/order-books.mjs': '039abfceabf9a19722673e5455ab02174dd4912cf5a3c88fb4e2b35561a7a30f',
+  'operator/save.mjs': 'b2cbd52be1a05feeb74266de75f0940258f225f0a452aa00e19588c4d32a9e8e',
+  'operator/kamino.mjs': '0ed1bec3003edbe9309e2bcc8760ad50f626d9c4f0a61ec9f0f0169b6b239d0b',
   'operator/creator.mjs': '054c6623be5ab4c56f8eacecdd55e9f3d78aba1f1efa1b301bc55e9468643321'
 };
 const root = process.env.SOLSAVER_SDK_ROOT;

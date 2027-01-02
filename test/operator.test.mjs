@@ -60,3 +60,17 @@ test('source companion pins every runtime module in the bundled SDK', () => {
   }
   assert.ok(files.has('operator/verify.mjs') && files.has('operator/creator.mjs'));
 });
+
+test('source companion includes all direct withdrawal modules in the SDK review', () => {
+  const root = join('node_modules', 'solsaver-sdk');
+  const source = readFileSync('cli/operator.mjs', 'utf8');
+  const files = new Set(['operator/direct.mjs']);
+  for (const file of files) {
+    assert.ok(source.includes(`'${file}': '`), file);
+    const code = readFileSync(join(root, file), 'utf8');
+    for (const [, relative] of code.matchAll(/(?:from\s+|import\s*\(?\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
+      files.add(posix.join(posix.dirname(file), relative));
+    }
+  }
+  assert.ok(files.has('operator/kamino.mjs') && files.has('operator/save.mjs'));
+});
