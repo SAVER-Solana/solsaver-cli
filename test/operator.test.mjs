@@ -50,7 +50,7 @@ test('source companion pins every runtime module in the bundled SDK', () => {
   const root = join('node_modules', 'solsaver-sdk');
   const source = readFileSync('cli/operator.mjs', 'utf8');
   const pins = new Map([...source.matchAll(/'([^']+)': '([a-f0-9]{64})'/g)].map(([, file, hash]) => [file, hash]));
-  const files = new Set(['package.json', 'operator/cli.mjs']);
+  const files = new Set(['package.json', 'operator/cli.mjs', 'operator/direct.mjs']);
   for (const file of files) {
     const bytes = readFileSync(join(root, file));
     assert.equal(pins.get(file), createHash('sha256').update(bytes).digest('hex'), file);
@@ -58,5 +58,6 @@ test('source companion pins every runtime module in the bundled SDK', () => {
       files.add(posix.join(posix.dirname(file), relative));
     }
   }
+  assert.ok(files.has('operator/kamino.mjs') && files.has('operator/save.mjs'));
   assert.ok(files.has('operator/verify.mjs') && files.has('operator/creator.mjs'));
 });
