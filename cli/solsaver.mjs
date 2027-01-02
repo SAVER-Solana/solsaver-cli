@@ -39,7 +39,7 @@ import {findJob, reportOthers} from './scan.mjs';
 import {claimFinds, claimOthers} from './direct.mjs';
 import {DEPOSIT_APPS, claimDeposits} from './deposits.mjs';
 
-const VERSION = '1.18.0';
+const VERSION = '1.18.1';
 const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
